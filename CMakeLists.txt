@@ -14,6 +14,9 @@ endif()
 # 核心库：解析、识别、计算、口径、方法学文本、报告生成（纯 C++17，无第三方依赖）
 add_library(eds_core STATIC
   src/core/version.cpp
+  src/core/text.cpp
+  src/core/units.cpp
+  src/core/parser.cpp
 )
 target_include_directories(eds_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
