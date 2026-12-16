@@ -1,0 +1,16 @@
+build/
+build-*/
+out/
+.vs/
+.vscode/
+.idea/
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.log
+*.zip
+!examples/*.zip
+Thumbs.db
+desktop.ini
