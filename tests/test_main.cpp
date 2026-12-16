@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "eds/detect.hpp"
 #include "eds/parser.hpp"
 #include "eds/text.hpp"
 #include "eds/units.hpp"
@@ -252,6 +253,229 @@ void testParamForms() {
   expect(curCount == 1, "one current param recognized");
 }
 
+// ---------------- D3 识别层 ----------------
+
+eds::ParsedData mkData(const std::string& text) { return eds::parseText(text); }
+
+void testDetectGcdFromNameAndParams() {
+  const auto data = mkData(
+      "mass: 2.0 mg\n"
+      "Time (s),Voltage (V),Current (A)\n"
+      "0,0,0.001\n1,0.5,0.001\n2,0.8,-0.001\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD_10mA.csv");
+  expect(d.ok, "detect ok");
+  expect(d.testType == eds::TestType::Gcd && d.testTypeFromName, "test type GCD from name");
+  expect(!d.testTypeNeedConfirm, "GCD name -> no confirm needed");
+  expect(d.massMg.found && near(d.massMg.value, 2.0), "mass from param line = 2.0 mg");
+  expect(d.massMg.source.find("参数行") != std::string::npos, "mass source is param line");
+  expect(d.hasCurrentColumn && d.currentFromColumn, "current column detected");
+  expect(d.sampleName == "sample_GCD_10mA", "sample name = file base name");
+  expect(d.missing.empty(), "nothing missing for complete GCD");
+  expect(d.findRole(eds::ColumnRole::Time) == 0, "time col index 0");
+  expect(d.findRole(eds::ColumnRole::Voltage) == 1, "voltage col index 1");
+  expect(d.findRole(eds::ColumnRole::Current) == 2, "current col index 2");
+}
+
+void testDetectGcdFromColumnsNoName() {
+  const auto data = mkData(
+      "time,voltage\n"
+      "0,0\n1,0.5\n2,0.8\n");
+  const eds::Detection d = eds::detect(data, "mydata.csv");
+  expect(d.ok && d.testType == eds::TestType::Gcd && !d.testTypeFromName, "GCD inferred from columns");
+  expect(d.testTypeNeedConfirm, "inferred type needs confirm");
+  expect(d.missing.size() == 2, "missing mass and current");
+  bool hasMass = false, hasCur = false;
+  for (const auto& m : d.missing) {
+    if (m == "mass") hasMass = true;
+    if (m == "current") hasCur = true;
+  }
+  expect(hasMass && hasCur, "missing mass + current");
+}
+
+void testDetectFilenameParams() {
+  const auto data = mkData("time,voltage\n0,0\n1,0.5\n2,0.8\n");
+  const eds::Detection d = eds::detect(data, "2.0mg_20mvs_GCD.csv");
+  expect(d.ok, "detect filename params ok");
+  expect(d.massMg.found && near(d.massMg.value, 2.0), "mass from filename 2.0mg");
+  expect(d.massMg.source.find("文件名") != std::string::npos, "mass source is filename");
+  expect(d.testType == eds::TestType::Gcd, "GCD from filename");
+  // scan rate 20mvs is not used for GCD but still detected
+  expect(d.scanRateMvS.found && near(d.scanRateMvS.value, 20.0), "scan rate 20 mV/s from filename");
+}
+
+void testDetectCv() {
+  const auto data = mkData(
+      "scan rate: 20 mV/s\n"
+      "Voltage (V),Current (A)\n"
+      "-0.1,-0.001\n0,0.002\n0.1,-0.001\n");
+  const eds::Detection d = eds::detect(data, "sample_CV.csv");
+  expect(d.ok, "CV detect ok");
+  expect(d.testType == eds::TestType::Cv && d.testTypeFromName, "CV from name");
+  expect(d.scanRateMvS.found && near(d.scanRateMvS.value, 20.0), "scan rate from param line");
+  expect(d.massMg.found == false, "mass missing for CV");
+  expect(d.missing.size() == 1 && d.missing[0] == "mass", "CV missing only mass");
+  expect(d.columns.size() == 2 && d.columns[0].role == eds::ColumnRole::Voltage, "CV col0 voltage");
+  expect(d.columns[1].role == eds::ColumnRole::Current, "CV col1 current");
+}
+
+void testDetectCvScanRateFromName() {
+  const auto data = mkData("voltage,current\n0,0.001\n1,0.002\n");
+  const eds::Detection d = eds::detect(data, "50mvs_cv.csv");
+  expect(d.ok && d.testType == eds::TestType::Cv, "CV from name with scan rate");
+  expect(d.scanRateMvS.found && near(d.scanRateMvS.value, 50.0), "scan rate 50 mV/s from name");
+}
+
+void testDetectEis() {
+  const auto data = mkData("Frequency (Hz),Z' (ohm),Z'' (ohm)\n1000,10,1\n100,20,2\n");
+  const eds::Detection d = eds::detect(data, "sample_eis.csv");
+  expect(d.ok && d.testType == eds::TestType::Eis, "EIS from name");
+  expect(d.findRole(eds::ColumnRole::Frequency) == 0, "freq column detected");
+  bool hint = false;
+  for (const auto& h : d.hints) {
+    if (h.find("不支持") != std::string::npos) hint = true;
+  }
+  expect(hint, "EIS unsupported hint present");
+  expect(d.missing.empty(), "EIS does not block on missing");
+}
+
+void testDetectUnsupportedUnit() {
+  const auto data = mkData("Time (s),Voltage (V)\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "sample_EIS.dat");
+  // 文件名 EIS 但列不是频率 → 类型照样 EIS，不会崩
+  expect(d.ok && d.testType == eds::TestType::Eis, "EIS from name even if columns lack frequency");
+}
+
+void testDetectNoHeaderPositional() {
+  const auto data = mkData("0,0\n1,0.5\n2,0.8\n");
+  const eds::Detection d = eds::detect(data, "sample.csv");
+  expect(d.ok, "no-header detect ok");
+  expect(d.columns.size() == 2, "2 columns");
+  expect(d.columns[0].role == eds::ColumnRole::Time, "pos col0 -> time");
+  expect(d.columns[1].role == eds::ColumnRole::Voltage, "pos col1 -> voltage");
+  expect(d.columns[0].unitFromDefault, "default unit flagged");
+  bool warn = false;
+  for (const auto& w : d.warnings) {
+    if (w.find("未检测到表头") != std::string::npos) warn = true;
+  }
+  expect(warn, "no-header warning");
+}
+
+void testDetectParamConflictAndPriority() {
+  const auto data = mkData(
+      "mass: 2.0 mg\n"
+      "mass: 5.0 mg\n"
+      "time,voltage\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok && d.massMg.found && near(d.massMg.value, 2.0), "first mass wins");
+  bool warned = false;
+  for (const auto& w : d.warnings) {
+    if (w.find("多个质量参数") != std::string::npos) warned = true;
+  }
+  expect(warned, "duplicate mass warning");
+}
+
+void testDetectParamUnitConversion() {
+  const auto data = mkData("mass: 2000 ug\nscan rate: 0.02 V/s\ntime,voltage\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok, "unit conv detect ok");
+  expect(d.massMg.found && near(d.massMg.value, 2.0), "2000 ug -> 2 mg");
+  expect(d.scanRateMvS.found && near(d.scanRateMvS.value, 20.0), "0.02 V/s -> 20 mV/s");
+}
+
+void testDetectConstantCurrentColumn() {
+  const auto data = mkData("time,voltage,current\n0,0,0.001\n1,0.5,0.001\n2,0.8,0.001\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok && d.hasCurrentColumn, "has current col");
+  expect(d.currentMa.found && near(d.currentMa.value, 1.0), "constant current 1 mA");
+  expect(d.currentMa.source.find("电流列") != std::string::npos, "current source is column");
+}
+
+void testDetectCurrentDensityColumn() {
+  const auto data = mkData("time,voltage,current density (A/g)\n0,0,0.5\n1,0.5,0.5\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok && d.currentDensityAperG.found && near(d.currentDensityAperG.value, 0.5),
+         "current density const 0.5 A/g");
+  expect(d.findRole(eds::ColumnRole::CurrentDensity) == 2, "density col role");
+}
+
+void testDetectCurrentDensityAreaUnitWarns() {
+  const auto data = mkData("time,voltage,current density (mA/cm2)\n0,0,1\n1,0.5,1\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok, "area density detect ok");
+  bool warned = false;
+  for (const auto& w : d.warnings) {
+    if (w.find("不能互换") != std::string::npos) warned = true;
+  }
+  expect(warned, "mA/cm2 warning (not convertible to A/g)");
+}
+
+void testDetectUnknownUnitWarns() {
+  const auto data = mkData("time (fortnight),voltage\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "sample.csv");
+  expect(d.ok, "unknown unit detect ok");
+  bool warned = false;
+  for (const auto& w : d.warnings) {
+    if (w.find("无法识别") != std::string::npos) warned = true;
+  }
+  expect(warned, "unknown unit warning");
+}
+
+void testDetectCvNameButGcdColumns() {
+  const auto data = mkData("time,voltage\n0,0\n1,0.5\n2,0.8\n");
+  const eds::Detection d = eds::detect(data, "sample_cv.csv");
+  expect(d.ok && d.testType == eds::TestType::Cv, "name keeps CV");
+  bool warned = false;
+  for (const auto& w : d.warnings) {
+    if (w.find("更像 GCD") != std::string::npos) warned = true;
+  }
+  expect(warned, "CV name vs GCD columns warning");
+}
+
+void testDetectEmptyFails() {
+  const auto data = mkData("# only comment\n");
+  const eds::Detection d = eds::detect(data, "x.csv");
+  expect(!d.ok && !d.error.empty(), "detect fails on bad parse");
+}
+
+void testDetectZeroMassBlocks() {
+  const auto data = mkData("mass: 0 mg\ntime,voltage\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok, "zero mass handle");
+  bool inMissing = false;
+  for (const auto& m : d.missing) {
+    if (m == "mass") inMissing = true;
+  }
+  expect(inMissing, "zero mass re-added to missing");
+}
+
+void testDetectEisFromFrequencyColumn() {
+  const auto data = mkData("Frequency (Hz),Z' (ohm),Z'' (ohm)\n1000,10,1\n100,20,2\n");
+  const eds::Detection d = eds::detect(data, "sample.csv");
+  expect(d.ok && d.testType == eds::TestType::Eis, "EIS inferred from frequency column");
+  expect(!d.testTypeNeedConfirm, "frequency column confirms EIS without asking");
+}
+
+void testDetectMassParamBeatsFilename() {
+  const auto data = mkData("mass: 2.0 mg\ntime,voltage\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "5mg_GCD.csv");
+  expect(d.ok && d.massMg.found && near(d.massMg.value, 2.0), "param line mass beats filename mass");
+  expect(d.massMg.source.find("参数行") != std::string::npos, "mass source is param line, not filename");
+}
+
+void testDetectCurrentColumnBeatsParam() {
+  const auto data = mkData("current: 5 mA\ntime,voltage,current\n0,0,0.001\n1,0.5,0.002\n");
+  const eds::Detection d = eds::detect(data, "sample_GCD.csv");
+  expect(d.ok && d.currentFromColumn, "varying current column used");
+  expect(!d.currentMa.found, "param current not used when column varies");
+}
+
+void testDetectCurrentFromFilename() {
+  const auto data = mkData("time,voltage\n0,0\n1,0.5\n");
+  const eds::Detection d = eds::detect(data, "10mA_GCD.csv");
+  expect(d.ok && d.currentMa.found && near(d.currentMa.value, 10.0), "10mA from filename -> 10 mA");
+  expect(d.currentMa.source.find("文件名") != std::string::npos, "current source is filename");
+}
+
 }  // namespace
 
 int main() {
@@ -270,6 +494,27 @@ int main() {
   testEmptyAndOnlyComments();
   testInlineComment();
   testParamForms();
+  testDetectGcdFromNameAndParams();
+  testDetectGcdFromColumnsNoName();
+  testDetectFilenameParams();
+  testDetectCv();
+  testDetectCvScanRateFromName();
+  testDetectEis();
+  testDetectUnsupportedUnit();
+  testDetectNoHeaderPositional();
+  testDetectParamConflictAndPriority();
+  testDetectParamUnitConversion();
+  testDetectConstantCurrentColumn();
+  testDetectCurrentDensityColumn();
+  testDetectCurrentDensityAreaUnitWarns();
+  testDetectUnknownUnitWarns();
+  testDetectCvNameButGcdColumns();
+  testDetectEmptyFails();
+  testDetectZeroMassBlocks();
+  testDetectEisFromFrequencyColumn();
+  testDetectMassParamBeatsFilename();
+  testDetectCurrentColumnBeatsParam();
+  testDetectCurrentFromFilename();
   std::printf("%s: %d checks, %d failure(s)\n", g_failures == 0 ? "OK" : "FAILED", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

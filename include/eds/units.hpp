@@ -6,7 +6,7 @@
 
 namespace eds {
 
-enum class Dimension { Time, Voltage, Current, Mass, ScanRate, CurrentDensity, Charge, Unknown };
+enum class Dimension { Time, Voltage, Current, Mass, ScanRate, CurrentDensity, Charge, Frequency, Unknown };
 
 enum class ColumnRole { Time, Voltage, Current, CurrentDensity, Charge, Cycle, Frequency, Unknown };
 

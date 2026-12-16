@@ -91,6 +91,9 @@ const UnitDef kUnits[] = {
     // scan rate base V/s
     {"v/s", Dimension::ScanRate, "scanrate", 1.0, "V/s"},
     {"mv/s", Dimension::ScanRate, "scanrate", 1e-3, "mV/s"},
+    // 文件名里的紧凑写法（去斜杠）：20mvs、0.02vs
+    {"mvs", Dimension::ScanRate, "scanrate", 1e-3, "mV/s"},
+    {"vs", Dimension::ScanRate, "scanrate", 1.0, "V/s"},
     // current density: per mass (base A/g) and per area (base A/cm2), not interchangeable
     {"a/g", Dimension::CurrentDensity, "a/g", 1.0, "A/g"},
     {"ma/g", Dimension::CurrentDensity, "a/g", 1e-3, "mA/g"},
@@ -103,6 +106,8 @@ const UnitDef kUnits[] = {
     {"mc", Dimension::Charge, "charge", 1e-3, "mC"},
     {"mah", Dimension::Charge, "charge", 3.6, "mAh"},
     {"ah", Dimension::Charge, "charge", 3600.0, "Ah"},
+    // frequency (EIS only; detected to reject unsupported files)
+    {"hz", Dimension::Frequency, "frequency", 1.0, "Hz"},
 };
 
 const UnitDef* lookupNormalized(const std::string& norm) {
@@ -181,7 +186,13 @@ NameAndUnit splitNameUnit(std::string_view columnName) {
 
 ColumnRole matchColumnRole(std::string_view columnName) {
   const NameAndUnit nu = splitNameUnit(columnName);
-  const std::string lower = toLowerAscii(nu.name);
+  // 括号里不是已知单位时，匹配角色前仍去掉括号内容（如 "Time (fortnight)" → "Time"）
+  std::string roleName = nu.name;
+  if (nu.unit.empty()) {
+    const size_t paren = roleName.find_first_of("([");
+    if (paren != std::string::npos) roleName = trimCopy(std::string_view(roleName).substr(0, paren));
+  }
+  const std::string lower = toLowerAscii(roleName);
   // 按空白/下划线/连字符/点 拆 token；若最后一个 token 是单位则去掉
   std::vector<std::string> tokens;
   std::string cur;
@@ -261,6 +272,7 @@ const char* dimensionName(Dimension d) {
     case Dimension::ScanRate: return "scanRate";
     case Dimension::CurrentDensity: return "currentDensity";
     case Dimension::Charge: return "charge";
+    case Dimension::Frequency: return "frequency";
     default: return "unknown";
   }
 }
