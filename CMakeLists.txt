@@ -18,6 +18,7 @@ add_library(eds_core STATIC
   src/core/units.cpp
   src/core/parser.cpp
   src/core/detect.cpp
+  src/core/analyze.cpp
 )
 target_include_directories(eds_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
