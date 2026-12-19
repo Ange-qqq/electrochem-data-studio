@@ -11,6 +11,7 @@ enum class MassBasis { SingleElectrodeMass, TotalMass };  // 两电极时的质�
 enum class DeltaVMode { ExcludeIrDrop, NoIrDrop, HalfWindow };
 enum class GcdMethod { FullAverage, SlopeHalfWindow };
 enum class EnergyMode { Integral, HalfCSquared };
+enum class EfficiencyShow { Both, Coulomb, Energy };  // 报告显示哪些效率（不影响计算值）
 enum class CycleMode { Last, Specified, All };
 enum class Basis { MaterialLevel, DeviceLevel };
 
@@ -20,6 +21,7 @@ struct CalcOptions {
   DeltaVMode deltaVMode = DeltaVMode::ExcludeIrDrop;
   GcdMethod gcdMethod = GcdMethod::FullAverage;
   EnergyMode energyMode = EnergyMode::Integral;
+  EfficiencyShow efficiency = EfficiencyShow::Both;
   CycleMode cycleMode = CycleMode::Last;
   int cycleIndex = 1;       // CycleMode::Specified 时 1 起始
   Basis basis = Basis::MaterialLevel;
@@ -63,6 +65,10 @@ struct GcdCycleResult {
   double capacitanceTotal = 0; // F/g（C_total，仅两电极）
   double energy = 0;      // Wh/kg（放电）
   double power = 0;       // W/kg（平均功率，E / t_放电）
+  // ½·C·ΔV² 相对积分法能量的偏差 (eHalf − eIntegral)/eIntegral；未选该算法或无法积分时为负
+  double halfCsqDeviation = -1.0;
+  double energyCharge = 0;  // Wh/kg（充电段积分，η_E 的分母）
+  double energyIntegral = 0; // Wh/kg（放电段积分，总是计算，供对比与报告）
   int pointsCharge = 0;
   int pointsDischarge = 0;
 };

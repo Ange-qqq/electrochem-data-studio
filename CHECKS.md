@@ -9,7 +9,7 @@
 | 解析器：分隔符、编码、注释行、参数行、表头、列别名、单位换算 | 植入 5 个 bug（换算乘除反、表头恒假、BOM 起始位错、半数边界、voltage 别名删）→ 抓 13 项失败；还原后 90/90 通过 | src/core/text.cpp, src/core/units.cpp, src/core/parser.cpp, tests/test_main.cpp / 2026-12-16 |
 | 识别层：测试类型、列推断、参数自动填入、缺失提示 | 植入 5 个 bug（CV 类型判成 GCD、文件名质量来源写错、EIS 频率列还要求确认、恒定电流列被忽略、文件名电流 ×1000）→ 抓 10 项失败；还原后 157/157 通过 | src/core/detect.cpp, src/core/units.cpp, tests/test_main.cpp / 2026-12-16 |
 | 计算核心：GCD 电容、CV 积分、效率、IR drop、E/P | 植入 5 个 bug（两电极系数 2→1、NoIrDrop 少加 IR drop、库伦效率取倒数、CV 少除 2、功率漏除 3600）→ 抓 8 项失败；还原后 219/219 通过 | src/core/analyze.cpp, tests/test_main.cpp / 2026-12-17 |
-| 口径 8 项：公式、非默认标注、方法学文本（中英） | 待植入 | — / D5 |
+| 口径 8 项：公式、非默认标注、方法学文本（中英） | 植入 5 个 bug（删 system/massBasis 非默认键、数值格式 %.2g、非默认节不输出、只选库伦时仍输出 η_E、CV 当 GCD 处理）→ 各抓 1–4 项失败；还原后 270/270 通过 | src/core/method.cpp, src/core/analyze.cpp, tests/test_main.cpp / 2026-12-19 |
 | API：/api/parse、/api/analyze 与错误码 | 待植入 | — / D6 |
 | 前端：上传、缺项表单、结果展示、i18n | 待植入 | — / D7–D8 |
 | 导出：HTML 自包含、CSV、批量 zip | 待植入 | — / D9 |

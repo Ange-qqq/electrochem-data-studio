@@ -22,7 +22,7 @@ struct Run {
 
 std::string num(double v) {
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%.4g", v);
+  std::snprintf(buf, sizeof(buf), "%.3g", v);
   return std::string(buf);
 }
 
@@ -356,6 +356,8 @@ CycleOut computeCycle(const std::vector<Point>& work, int cycleNo, const CalcOpt
   const double eChJ = integrateEnergy(work, cr.begin, cr.end, hasCurrent, constI);
   out.eIntegral = eDisJ / 3600.0 / massKg;
   out.eCharge = eChJ / 3600.0 / massKg;
+  out.r.energyIntegral = out.eIntegral;
+  out.r.energyCharge = out.eCharge;
   if (out.eCharge > 0) out.r.etaEnergy = out.eIntegral / out.eCharge;
 
   const double eHalf = 0.5 * out.r.capacitance * dV * dV / 3.6;  // Wh/kg（C 为 F/g）
@@ -363,6 +365,7 @@ CycleOut computeCycle(const std::vector<Point>& work, int cycleNo, const CalcOpt
     out.r.energy = eHalf;
     if (eHalf > 0 && out.eIntegral > 0) {
       const double rel = std::fabs(eHalf - out.eIntegral) / out.eIntegral;
+      out.r.halfCsqDeviation = (eHalf - out.eIntegral) / out.eIntegral;
       if (rel > 0.02)
         warnings.push_back("第 " + std::to_string(cycleNo) + " 圈 ½·C·ΔV² 与积分法相差 " +
                            num(rel * 100.0) + "%，曲线非线性，建议改用积分法");

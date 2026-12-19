@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "eds/analyze.hpp"
+#include "eds/method.hpp"
 #include "eds/detect.hpp"
 #include "eds/parser.hpp"
 #include "eds/text.hpp"
@@ -758,6 +759,137 @@ void testMethodSwitches() {
   expect(rc.ok && near(rc.capacitance, 10.0, 1e-6) && near(rc.capacitanceTotal, 2.5, 1e-6), "two-electrode CV C_e=10, C_total=2.5");
 }
 
+// D5 口径 8 项：非默认标识、数值格式、中英方法学文本
+void testMethodLayer() {
+  // 数值格式：3 位有效数字，大数科学计数
+  expect(eds::formatNumber(50.0) == "50", "format 50 → 50 (got " + eds::formatNumber(50.0) + ")");
+  expect(eds::formatNumber(62.5) == "62.5", "format 62.5 → 62.5");
+  expect(eds::formatNumber(3.14159) == "3.14", "format 3.14159 → 3.14 (got " + eds::formatNumber(3.14159) + ")");
+  expect(eds::formatNumber(12345678.0) == "1.23e+07", "format 12345678 → 1.23e+07 (got " + eds::formatNumber(12345678.0) + ")");
+  expect(eds::formatNumber(0.0001234) == "0.000123", "format 0.0001234 → 0.000123 (got " + eds::formatNumber(0.0001234) + ")");
+
+  eds::CalcOptions d;
+  expect(eds::nonDefaultKeys(d, "GCD").empty(), "default options → no non-default keys");
+  expect(eds::nonDefaultSummary(d, "GCD", eds::Lang::Zh).empty(), "default options → empty non-default summary");
+
+  // A3：任一非默认选项生效时，文本含具体内容
+  eds::CalcOptions o = d;
+  o.system = eds::ElectrodeSystem::TwoElectrode;
+  o.massBasis = eds::MassBasis::TotalMass;
+  o.deltaVMode = eds::DeltaVMode::NoIrDrop;
+  auto keys = eds::nonDefaultKeys(o, "GCD");
+  expect(keys.size() == 3, "3 non-default keys for system+massBasis+deltaV (got " + std::to_string(keys.size()) + ")");
+  const std::string zh = eds::nonDefaultSummary(o, "GCD", eds::Lang::Zh);
+  expect(zh.find("两电极对称器件") != std::string::npos, "zh summary has 两电极对称器件");
+  expect(zh.find("两电极总质量 m_total") != std::string::npos, "zh summary has 两电极总质量 m_total");
+  expect(zh.find("首尾点，不扣 IR drop") != std::string::npos, "zh summary has 首尾点，不扣 IR drop");
+  expect(zh.find("4·C_cell/m_total") != std::string::npos, "zh summary carries the formula detail");
+  const std::string en = eds::nonDefaultSummary(o, "GCD", eds::Lang::En);
+  expect(en.find("Two-electrode symmetric cell") != std::string::npos, "en summary has Two-electrode symmetric cell");
+  expect(en.find("Total cell mass m_total") != std::string::npos, "en summary has Total cell mass m_total");
+  expect(en.find("First-to-last point, no IR-drop correction") != std::string::npos, "en summary has First-to-last point");
+  expect(zh.find("非默认设置") == std::string::npos, "summary is not the placeholder 非默认设置");
+
+  // 只改体系：massBasis 默认不列出
+  eds::CalcOptions o1 = d;
+  o1.system = eds::ElectrodeSystem::TwoElectrode;
+  const auto k1 = eds::nonDefaultKeys(o1, "GCD");
+  expect(k1.size() == 1 && k1[0] == "system", "only system non-default → 1 key");
+  // 三电极下 massBasis 不算非默认（三电极只用 m_e）
+  eds::CalcOptions o2 = d;
+  o2.massBasis = eds::MassBasis::TotalMass;
+  expect(eds::nonDefaultKeys(o2, "GCD").empty(), "three-electrode ignores massBasis");
+  // CV 不列 GCD 专属项
+  eds::CalcOptions o3 = d;
+  o3.deltaVMode = eds::DeltaVMode::HalfWindow;
+  o3.energyMode = eds::EnergyMode::HalfCSquared;
+  o3.cycleMode = eds::CycleMode::All;
+  o3.gcdMethod = eds::GcdMethod::SlopeHalfWindow;
+  expect(eds::nonDefaultKeys(o3, "CV").empty(), "CV ignores GCD-only non-default options");
+  expect(eds::nonDefaultKeys(o3, "GCD").size() == 4, "GCD lists 4 non-default options");
+
+  // 方法学文本：中英两套；默认选项也写清公式与 ΔV 取值
+  eds::GcdSeries s = makeIdealGcd(2.0, 1.0);
+  o.deltaVMode = eds::DeltaVMode::ExcludeIrDrop;
+  o.massBasis = eds::MassBasis::SingleElectrodeMass;
+  o.massMg = 2.0;
+  o.currentMa = 1.0;
+  const auto r = eds::analyzeGcd(s, o);
+  expect(r.ok, "GCD for method text ok");
+  eds::MethodInfo mi;
+  mi.testType = "GCD";
+  mi.fileName = "gcd_2mg_1mA.csv";
+  mi.sampleName = "样品A-NiCo";
+  mi.note = "备注原文";
+  mi.opt = o;
+  mi.hasGcd = true;
+  mi.gcd = r.main;
+  mi.cycleCount = static_cast<int>(r.cycles.size());
+  mi.hasChargeColumn = false;
+  const std::string zt = eds::methodText(mi);
+  expect(zt.find("样品A-NiCo") != std::string::npos, "zh text keeps sample name verbatim");
+  expect(zt.find("备注原文") != std::string::npos, "zh text keeps note verbatim");
+  expect(zt.find("gcd_2mg_1mA.csv") != std::string::npos, "zh text has file name");
+  expect(zt.find("C_cell = I·Δt/ΔV") != std::string::npos, "zh text has C formula");
+  expect(zt.find("C_e = 2·C_cell/m_e") != std::string::npos, "zh text has two-electrode conversion");
+  expect(zt.find("扣除起始 IR drop") != std::string::npos, "zh text states ΔV excludes IR drop");
+  expect(zt.find("放电段积分") != std::string::npos, "zh text has integral energy");
+  expect(zt.find("非默认口径") != std::string::npos, "zh text has non-default section");
+  expect(zt.find("两电极对称器件") != std::string::npos, "zh text names the non-default system value");
+  expect(zt.find("Stoller & Ruoff") != std::string::npos, "zh text cites Stoller 2010");
+  expect(zt.find("电池型材料") != std::string::npos, "zh text has battery-type note");
+  expect(zt.find("C_e：") != std::string::npos && zt.find("100") != std::string::npos, "zh text has C_e result 100");
+  expect(zt.find("F/g") != std::string::npos && zt.find("Wh/kg") != std::string::npos && zt.find("W/kg") != std::string::npos,
+         "zh text units F/g, Wh/kg, W/kg");
+  expect(zt.find("C_total：") != std::string::npos, "zh text has C_total for two-electrode");
+
+  mi.lang = eds::Lang::En;
+  const std::string et = eds::methodText(mi);
+  expect(et.find("# Methods") != std::string::npos, "en text heading");
+  expect(et.find("样品A-NiCo") != std::string::npos, "en text keeps sample name verbatim");
+  expect(et.find("C_e = 2·C_cell/m_e") != std::string::npos, "en text has conversion formula");
+  expect(et.find("excluding the initial IR drop") != std::string::npos, "en text states ΔV excludes IR drop");
+  expect(et.find("Non-default settings") != std::string::npos, "en text has non-default section");
+  expect(et.find("Two-electrode symmetric cell") != std::string::npos, "en text names the non-default value");
+  expect(et.find("方法学") == std::string::npos && et.find("样品：") == std::string::npos, "en text has no Chinese template");
+  expect(et.find("Wh/kg") != std::string::npos, "en text has units Wh/kg");
+
+  // 效率只选库伦：结果表不列 η_E；只选能量：不列 η_c
+  eds::CalcOptions oe = d;
+  oe.efficiency = eds::EfficiencyShow::Coulomb;
+  mi.lang = eds::Lang::Zh;
+  mi.opt = oe;
+  const std::string ct = eds::methodText(mi);
+  expect(ct.find("η_c：") != std::string::npos && ct.find("η_E：") == std::string::npos, "coulomb-only hides η_E result row");
+  oe.efficiency = eds::EfficiencyShow::Energy;
+  mi.opt = oe;
+  const std::string et2 = eds::methodText(mi);
+  expect(et2.find("η_c：") == std::string::npos && et2.find("η_E：") != std::string::npos, "energy-only hides η_c result row");
+
+  // CV 文本：用 CV 积分公式，不出现 GCD 的 ΔV/能量行
+  eds::CvSeries cv;
+  for (int k = 0; k <= 100; ++k) { cv.v.push_back(k / 100.0); cv.i.push_back(1e-3); }
+  for (int k = 1; k <= 100; ++k) { cv.v.push_back(1.0 - k / 100.0); cv.i.push_back(-1e-3); }
+  eds::CalcOptions oc;
+  oc.massMg = 2.0; oc.scanRateMvS = 100.0;
+  const auto rc = eds::analyzeCv(cv, oc);
+  expect(rc.ok, "CV for method text ok");
+  eds::MethodInfo mc;
+  mc.lang = eds::Lang::Zh;
+  mc.testType = "CV";
+  mc.fileName = "cv_100.csv";
+  mc.sampleName = "S1";
+  mc.opt = oc;
+  mc.hasCv = true;
+  mc.cv = rc;
+  const std::string cvText = eds::methodText(mc);
+  expect(cvText.find("∫|I|dV/(2·m·v·ΔV)") != std::string::npos, "CV text has CV formula");
+  expect(cvText.find("GDC 电容") == std::string::npos, "CV text has no GCD capacitance row");
+  expect(cvText.find("能量密度 E：") == std::string::npos, "CV text has no energy row");
+  expect(cvText.find("CV 比电容 C_e：") != std::string::npos, "CV text has CV C_e result");
+  expect(cvText.find("10") != std::string::npos, "CV result C_e = 10 F/g in text");
+}
+
 }  // namespace
 
 int main() {
@@ -808,6 +940,7 @@ int main() {
   testGcdDirectionsAndConstCurrent();
   testGcdCvErrors();
   testMethodSwitches();
+  testMethodLayer();
   std::printf("%s: %d checks, %d failure(s)\n", g_failures == 0 ? "OK" : "FAILED", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
