@@ -10,7 +10,7 @@
 | 识别层：测试类型、列推断、参数自动填入、缺失提示 | 植入 5 个 bug（CV 类型判成 GCD、文件名质量来源写错、EIS 频率列还要求确认、恒定电流列被忽略、文件名电流 ×1000）→ 抓 10 项失败；还原后 157/157 通过 | src/core/detect.cpp, src/core/units.cpp, tests/test_main.cpp / 2026-12-16 |
 | 计算核心：GCD 电容、CV 积分、效率、IR drop、E/P | 植入 5 个 bug（两电极系数 2→1、NoIrDrop 少加 IR drop、库伦效率取倒数、CV 少除 2、功率漏除 3600）→ 抓 8 项失败；还原后 219/219 通过 | src/core/analyze.cpp, tests/test_main.cpp / 2026-12-17 |
 | 口径 8 项：公式、非默认标注、方法学文本（中英） | 植入 5 个 bug（删 system/massBasis 非默认键、数值格式 %.2g、非默认节不输出、只选库伦时仍输出 η_E、CV 当 GCD 处理）→ 各抓 1–4 项失败；还原后 270/270 通过 | src/core/method.cpp, src/core/analyze.cpp, tests/test_main.cpp / 2026-12-19 |
-| API：/api/parse、/api/analyze 与错误码 | 待植入 | — / D6 |
+| API：/api/parse、/api/analyze 与错误码 | 植入 6 个 bug（system 电极映射反、deltaV 模式映射反、`..` 路径检查恒假、20 MB 上限关闭、base64 校验恒真、静态路径 canonical 检查关闭）→ 抓 6 项失败（另 2 个被其他检查吸收）；还原后 387/387 通过 | src/core/api.cpp, src/core/json.cpp, src/core/jsonread.cpp, src/server/server.cpp, include/eds/api.hpp, tests/test_main.cpp / 2026-12-19 |
 | 前端：上传、缺项表单、结果展示、i18n | 待植入 | — / D7–D8 |
 | 导出：HTML 自包含、CSV、批量 zip | 待植入 | — / D9 |
 | 错误路径、示例数据、边界回归 | 待植入 | — / D10 |

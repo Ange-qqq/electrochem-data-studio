@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <filesystem>
+#include <fstream>
 
 #include "eds/analyze.hpp"
 #include "eds/method.hpp"
@@ -13,6 +15,8 @@
 #include "eds/text.hpp"
 #include "eds/units.hpp"
 #include "eds/version.hpp"
+#include "eds/api.hpp"
+#include "eds/jsonread.hpp"
 
 namespace {
 
@@ -890,6 +894,538 @@ void testMethodLayer() {
   expect(cvText.find("10") != std::string::npos, "CV result C_e = 10 F/g in text");
 }
 
+// ==== D6：HTTP API 层 ======================================================
+
+std::string jstr(const std::string& s) { return eds::jsonEscape(s); }
+
+// 把 JSON 响应解析成 JsonValue；失败时用 ok=false 表示
+bool parseResp(const eds::ApiResult& r, eds::JsonValue& out) {
+  std::string perr;
+  return eds::parseJson(r.json, out, perr);
+}
+
+std::string cellStr(const eds::JsonValue& v, const char* key) {
+  std::string s;
+  if (!v.getString(key, s)) return "";
+  return s;
+}
+
+// 构造 analyze 请求体（GCD 理想数据放进文件）
+std::string gcdIdealText() {
+  std::string c = "mass = 2.0 mg\ntime,voltage,current\n";
+  for (int k = 0; k <= 100; ++k) {
+    const double v = k / 100.0;
+    c += std::to_string(k) + "," + std::to_string(v) + ",0.001\n";
+  }
+  // 放电从 t=100、V=1.0 起（与充电终点同点，无 IR drop）
+  for (int k = 0; k <= 100; ++k) {
+    const double v = 1.0 - k / 100.0;
+    c += std::to_string(100 + k) + "," + std::to_string(v) + ",-0.001\n";
+  }
+  return c;
+}
+
+std::string cvIdealText(const char* header) {
+  std::string c = std::string("mass = 2.0 mg\nscan rate = 100 mV/s\n") + header + "\n";
+  for (int k = 0; k <= 100; ++k) c += std::to_string(k / 100.0) + ",0.001\n";
+  for (int k = 1; k <= 100; ++k) c += std::to_string(1.0 - k / 100.0) + ",-0.001\n";
+  return c;
+}
+
+void testApiParse() {
+  // 解析：mass = 2 mg；电流从电流列（恒定 1 mA）识别
+  const std::string body = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + "}";
+  const auto r = eds::handleParse(body, eds::Lang::Zh);
+  expect(r.ok && r.httpStatus == 200, "api parse ok");
+  eds::JsonValue root;
+  expect(parseResp(r, root), "api parse response is JSON");
+  expect(root.kind == eds::JsonValue::Kind::Object, "api parse response is object");
+  expect(cellStr(root, "fileName") == "gcd_2mg.csv", "parse echoes fileName");
+  double rows = 0;
+  root.getNumber("rows", rows);
+  expect(near(rows, 202, 1e-9), "parse rows = 202 (got " + std::to_string(rows) + ")");
+  const eds::JsonValue* det = root.find("detection");
+  expect(det != nullptr && det->isObject(), "parse has detection object");
+  if (det) {
+    std::string tt;
+    det->getString("testType", tt);
+    expect(tt == "gcd", "parse detection testType = gcd (got " + tt + ")");
+    const eds::JsonValue* mass = det->find("massMg");
+    double mv = 0;
+    bool mf = false;
+    if (mass) { mass->getNumber("value", mv); mass->getBool("found", mf); }
+    expect(mass != nullptr && mf && near(mv, 2.0, 1e-9), "parse detects mass = 2 mg");
+  }
+  const eds::JsonValue* cols = root.find("columns");
+  expect(cols != nullptr && cols->isArray() && cols->arr.size() == 3, "parse has 3 columns");
+  if (cols && cols->arr.size() == 3) {
+    expect(cellStr(cols->arr[0], "role") == "time", "col0 role = time");
+    expect(cellStr(cols->arr[1], "role") == "voltage", "col1 role = voltage");
+    expect(cellStr(cols->arr[2], "role") == "current", "col2 role = current");
+  }
+  const eds::JsonValue* prev = root.find("preview");
+  expect(prev != nullptr, "parse has preview");
+  if (prev) {
+    const eds::JsonValue* pr = prev->find("rows");
+    expect(pr != nullptr && pr->arr.size() == 50, "preview capped at 50 rows");
+    double tr = 0;
+    prev->getNumber("totalRows", tr);
+    expect(near(tr, 202, 1e-9), "preview totalRows = 202");
+  }
+  const eds::JsonValue* warns = root.find("warnings");
+  expect(warns != nullptr && warns->isArray(), "parse warnings is array");
+
+  // 英语模式：检测结果与消息带 en 字段
+  const auto re = eds::handleParse(body, eds::Lang::En);
+  expect(re.ok, "api parse (en) ok");
+  eds::JsonValue roote;
+  expect(parseResp(re, roote), "api parse (en) response is JSON");
+
+  // 中文文件名 + 大小写扩展名
+  const auto rcn = eds::handleParse("{\"fileName\":\"样品/GCD-2mg.CSV\",\"content\":" + jstr(gcdIdealText()) + "}", eds::Lang::Zh);
+  expect(rcn.ok, "parse accepts Chinese path + uppercase ext");
+}
+
+void testApiParseErrors() {
+  auto errOf = [](const eds::ApiResult& r) { return r.errorCode; };
+  // 非法 JSON
+  {
+    const auto r = eds::handleParse("{bad", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400, "bad JSON → 400");
+    expect(r.errorCode == "request.bad_json", "bad JSON code");
+    expect(r.message == r.errorZh && !r.errorZh.empty(), "zh message uses errorZh");
+    const auto re = eds::handleParse("{bad", eds::Lang::En);
+    expect(re.message == re.errorEn && re.errorZh != re.errorEn, "en message uses errorEn");
+  }
+  // 缺 fileName
+  {
+    const auto r = eds::handleParse("{\"content\":\"a\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.missing", "missing fileName → request.missing");
+  }
+  // 缺 content
+  {
+    const auto r = eds::handleParse("{\"fileName\":\"a.csv\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.missing", "missing content → request.missing");
+  }
+  // content 类型错
+  {
+    const auto r = eds::handleParse("{\"fileName\":\"a.csv\",\"content\":123}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400, "content non-string → 400");
+  }
+  // base64 非法
+  {
+    const auto r = eds::handleParse("{\"fileName\":\"a.csv\",\"contentBase64\":\"@@@\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.bad_base64", "bad base64 → request.bad_base64");
+  }
+  // 扩展名不支持
+  {
+    const auto r = eds::handleParse("{\"fileName\":\"a.xlsx\",\"content\":\"a,b\\n1,2\\n\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "parse.failed", "xlsx → parse.failed 400");
+  }
+  // 空内容
+  {
+    const auto r = eds::handleParse("{\"fileName\":\"a.csv\",\"content\":\"\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "file.empty", "empty file → file.empty");
+  }
+  // 只有注释/参数行
+  {
+    const auto r = eds::handleParse("{\"fileName\":\"a.csv\",\"content\":\"# hello\\nmass = 1 mg\\n\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "file.empty", "only comments → file.empty");
+  }
+  // 超过 20 MB（content 占位，实际用重复内容）
+  {
+    std::string big;
+    big.reserve(21u * 1024u * 1024u + 16);
+    const std::string line = "0,1,0.001\\n";  // JSON 字符串里换行必须转义（解码后每行 10 字节）
+    const size_t maxBytes = 20u * 1024u * 1024u;
+    size_t decoded = 0;
+    while (decoded <= maxBytes) {
+      big += line;
+      decoded += 10;  // 解码后的内容长度
+    }
+    std::string body = "{\"fileName\":\"big.csv\",\"content\":\"" + big + "\"}";
+    const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 413 && r.errorCode == "file.too_large",
+           ">20MB → 413 file.too_large");
+  }
+  (void)errOf;
+}
+
+void testApiAnalyzeGcd() {
+  // 理想 GCD：m=2 mg, I=1 mA, 充 100 s 0→1 V, 放 100 s 1→0 V
+  const std::string body = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + ",\"options\":{\"deltaV\":\"no-ir-drop\"}}";
+  const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+  expect(r.ok, "api analyze GCD ok: " + r.errorZh);
+  if (!r.ok) return;
+  expect(r.httpStatus == 200, "api analyze GCD status 200");
+  eds::JsonValue root;
+  expect(parseResp(r, root), "analyze GCD response is JSON");
+  expect(cellStr(root, "testType") == "GCD", "analyze testType = GCD");
+  const eds::JsonValue* res = root.find("result");
+  expect(res != nullptr && res->isObject(), "analyze has result object");
+  if (res) {
+    const eds::JsonValue* main = res->find("main");
+    expect(main != nullptr, "result has main cycle");
+    if (main) {
+      double c = 0, dv = 0, eta = 0, e = 0, p = 0, tc = 0, td = 0;
+      main->getNumber("capacitance", c);
+      main->getNumber("deltaV", dv);
+      main->getNumber("etaCoulomb", eta);
+      main->getNumber("energy", e);
+      main->getNumber("power", p);
+      main->getNumber("tCharge", tc);
+      main->getNumber("tDischarge", td);
+      expect(near(c, 50.0, 1e-6), "api GCD C = 50 F/g (got " + std::to_string(c) + ")");
+      expect(near(dv, 1.0, 1e-6), "api GCD deltaV(no-ir-drop) = 1.0 (got " + std::to_string(dv) + ")");
+      expect(near(eta, 1.0, 1e-6), "api GCD etaCoulomb = 1.0 (got " + std::to_string(eta) + ")");
+      expect(near(tc, 100.0, 1e-6) && near(td, 100.0, 1e-6), "api GCD tCharge/tDischarge = 100/100");
+      // E = ∫V I dt /(3600 m) = 0.5·1·0.001·100 / 3600 / 2e-6 = 6.9444 Wh/kg
+      expect(near(e, 0.05 / 3600.0 / 2e-6, 1e-6), "api GCD energy = 6.944 Wh/kg (got " + std::to_string(e) + ")");
+      expect(near(p, e / (100.0 / 3600.0), 1e-6), "api GCD power = E / t_discharge");
+    }
+    double cnt = 0;
+    res->getNumber("cycleCount", cnt);
+    expect(near(cnt, 1, 1e-9), "api GCD cycleCount = 1");
+  }
+  // 方法学文本两套语言
+  const eds::JsonValue* meth = root.find("method");
+  expect(meth != nullptr, "analyze has method text");
+  if (meth) {
+    std::string zh, en;
+    meth->getString("zh", zh);
+    meth->getString("en", en);
+    expect(zh.find("GCD") != std::string::npos && zh.find("50") != std::string::npos, "method zh mentions GCD and C=50");
+    expect(en.find("GCD") != std::string::npos && en.find("50") != std::string::npos, "method en mentions GCD and C=50");
+    expect(en != zh, "method en differs from zh");
+  }
+  // 非默认口径汇总
+  const eds::JsonValue* nd = root.find("nonDefault");
+  expect(nd != nullptr, "analyze has nonDefault");
+  if (nd) {
+    std::string zh;
+    nd->getString("zh", zh);
+    expect(zh.find("DeltaV") != std::string::npos || zh.find("ΔV") != std::string::npos || zh.find("不扣") != std::string::npos, "nonDefault zh mentions deltaV mode");
+  }
+  // 曲线数组存在
+  const eds::JsonValue* ser = root.find("series");
+  expect(ser != nullptr && ser->find("t") && ser->find("v"), "analyze has series t/v");
+  if (ser) {
+    const eds::JsonValue* t = ser->find("t");
+    expect(t && t->arr.size() == 202, "series t has 202 points");
+  }
+  // options 回显
+  const eds::JsonValue* opt = root.find("options");
+  expect(opt && cellStr(*opt, "deltaV") == "no-ir-drop", "options echo deltaV=no-ir-drop");
+  expect(opt && cellStr(*opt, "system") == "three-electrode", "options echo default system");
+}
+
+void testApiAnalyzeGcdTwoElectrode() {
+  const std::string body = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) +
+                           ",\"options\":{\"deltaV\":\"no-ir-drop\",\"system\":\"two-electrode\"}}";
+  const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+  expect(r.ok, "two-electrode analyze ok: " + r.errorZh);
+  if (!r.ok) return;
+  eds::JsonValue root;
+  parseResp(r, root);
+  const eds::JsonValue* res = root.find("result");
+  const eds::JsonValue* main = res ? res->find("main") : nullptr;
+  if (main) {
+    double c = 0, ct = 0;
+    main->getNumber("capacitance", c);
+    main->getNumber("capacitanceTotal", ct);
+    expect(near(c, 100.0, 1e-6), "api two-electrode C_e = 100 F/g (got " + std::to_string(c) + ")");
+    expect(near(ct, 25.0, 1e-6), "api two-electrode C_total = 25 F/g (got " + std::to_string(ct) + ")");
+  } else {
+    expect(false, "two-electrode result/main present");
+  }
+}
+
+void testApiAnalyzeCv() {
+  const std::string body = "{\"fileName\":\"cv_2mg.csv\",\"content\":" + jstr(cvIdealText("voltage,current")) + "}";
+  const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+  expect(r.ok, "api analyze CV ok: " + r.errorZh);
+  if (!r.ok) return;
+  eds::JsonValue root;
+  parseResp(r, root);
+  expect(cellStr(root, "testType") == "CV", "api CV testType = CV");
+  const eds::JsonValue* res = root.find("result");
+  if (res) {
+    double c = 0, dv = 0, integ = 0, v = 0;
+    res->getNumber("capacitance", c);
+    res->getNumber("capacitanceTotal", c);
+    res->getNumber("deltaV", dv);
+    res->getNumber("integral", integ);
+    res->getNumber("scanRateVs", v);
+    // ΔV = 1 V，∫|I|dV = 1 mA·2 V = 2e-3 A·V，C = 2e-3/(2·2 mg·0.1 V/s·1 V) = 5 F/g
+    expect(near(c, 5.0, 1e-6), "api CV C = 5 F/g (got " + std::to_string(c) + ")");
+    expect(near(dv, 1.0, 1e-6), "api CV deltaV = 1.0");
+    expect(near(integ, 2e-3, 1e-9), "api CV integral = 0.002");
+    expect(near(v, 0.1, 1e-9), "api CV scanRateVs = 0.1");
+  }
+  const eds::JsonValue* meth = root.find("method");
+  if (meth) {
+    std::string en;
+    meth->getString("en", en);
+    expect(en.find("CV") != std::string::npos, "CV method en mentions CV");
+  }
+  // 英语请求：method.en 与响应语言无关，warning 文案取 en
+  const auto re = eds::handleAnalyze(body, eds::Lang::En);
+  expect(re.ok, "api analyze CV (en) ok");
+  eds::JsonValue roote;
+  parseResp(re, roote);
+  expect(cellStr(roote, "testType") == "CV", "api CV en testType");
+}
+
+void testApiAnalyzeErrors() {
+  const std::string gcd = gcdIdealText();
+  // 非法 JSON
+  {
+    const auto r = eds::handleAnalyze("{", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.bad_json", "analyze bad JSON → 400");
+  }
+  // 缺 fileName
+  {
+    const auto r = eds::handleAnalyze("{\"content\":\"a\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.missing", "analyze missing fileName");
+  }
+  // EIS 不支持
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"eis.csv\",\"content\":\"freq,z'\\n1,2\\n\",\"testType\":\"eis\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.test_type", "EIS → request.test_type");
+    expect(r.errorZh.find("EIS") != std::string::npos, "EIS error mentions EIS");
+  }
+  // testType 未知
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"x.csv\",\"content\":\"a,b\\n1,2\\n\",\"testType\":\"gcd\"}", eds::Lang::Zh);
+    expect(!r.ok && r.errorCode == "request.bad_column", "GCD without time/voltage → request.bad_column (got " + r.errorCode + ")");
+  }
+  // testType 非法取值
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"testType\":\"xyz\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.test_type", "unknown testType string → request.test_type");
+  }
+  // 非法 options 取值
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"options\":{\"system\":\"four-electrode\"}}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.bad_option", "bad option value → request.bad_option");
+    expect(r.errorZh.find("four-electrode") != std::string::npos || r.errorZh.find("取值") != std::string::npos, "bad option message names allowed values");
+  }
+  // options 非对象
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"options\":5}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.bad_option", "options non-object → request.bad_option");
+  }
+  // cycleIndex 0 非法
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"options\":{\"cycleMode\":\"specified\",\"cycleIndex\":0}}", eds::Lang::Zh);
+    expect(!r.ok && r.errorCode == "request.bad_option", "cycleIndex 0 → request.bad_option");
+  }
+  // columns 越界
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"columns\":{\"time\":9}}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "request.bad_column", "columns out of range → request.bad_column");
+  }
+  // 未知列角色
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"columns\":{\"foo\":0}}", eds::Lang::Zh);
+    expect(!r.ok && r.errorCode == "request.bad_column", "unknown role → request.bad_column");
+  }
+  // 不存在的列角色但合法：显式把 time 设为 -1 → 缺时间列
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"columns\":{\"time\":-1}}", eds::Lang::Zh);
+    expect(!r.ok && r.errorCode == "request.bad_column", "time column set -1 → request.bad_column");
+    expect(r.errorZh.find("时间") != std::string::npos, "missing time message names Time");
+  }
+  // 质量 ≤ 0（覆盖自动识别的 2 mg）
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.csv\",\"content\":" + jstr(gcd) + ",\"massMg\":0}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "analyze.failed", "mass 0 → analyze.failed");
+  }
+  // CV 缺电流列
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"cv.csv\",\"content\":\"scan rate = 100 mV/s\\nvoltage\\n0\\n1\\n\",\"testType\":\"cv\"}", eds::Lang::Zh);
+    expect(!r.ok && r.errorCode == "request.bad_column", "CV without current → request.bad_column");
+  }
+  // 只有 3 个点的 GCD：无法切出充放电段
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"g.csv\",\"content\":\"mass = 2 mg\\ntime,voltage,current\\n0,0,0.001\\n1,1,0.001\\n2,0,-0.001\\n\"}", eds::Lang::Zh);
+    expect(!r.ok && r.httpStatus == 400 && r.errorCode == "analyze.failed", "3-point GCD → analyze.failed");
+  }
+  // 英语错误消息
+  {
+    const auto r = eds::handleAnalyze("{\"fileName\":\"a.xlsx\",\"content\":\"a,b\"}", eds::Lang::En);
+    expect(!r.ok && r.message == r.errorEn && r.message.find("CSV") != std::string::npos, "en error message is English");
+  }
+}
+
+// base64 内容等价于 content
+void testApiBase64AndUnits() {
+  // "time,voltage\n0,0\n1,1\n" 的 base64
+  const std::string b64 = "dGltZSx2b2x0YWdlCjAsMAoxLDEK";
+  const auto r = eds::handleParse("{\"fileName\":\"b.csv\",\"contentBase64\":\"" + b64 + "\"}", eds::Lang::Zh);
+  expect(r.ok, "base64 content accepted: " + r.errorZh);
+  if (r.ok) {
+    eds::JsonValue root;
+    parseResp(r, root);
+    double rows = 0;
+    root.getNumber("rows", rows);
+    expect(near(rows, 2, 1e-9), "base64 decoded 2 data rows (got " + std::to_string(rows) + ")");
+  }
+  // 单位换算：时间 ms、电压 mV、电流 µA
+  {
+    std::string c = "mass = 2.0 mg\ntime(ms),voltage(mV),current(uA)\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(k * 1000) + "," + std::to_string(k * 10) + ",1000\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string((100 + k) * 1000) + "," + std::to_string((100 - k) * 10) + ",-1000\n";
+    const auto ra = eds::handleAnalyze("{\"fileName\":\"u.csv\",\"content\":" + jstr(c) + ",\"options\":{\"deltaV\":\"no-ir-drop\"}}", eds::Lang::Zh);
+    expect(ra.ok, "unit-converted GCD ok: " + ra.errorZh);
+    if (ra.ok) {
+      eds::JsonValue root;
+      parseResp(ra, root);
+      const eds::JsonValue* res = root.find("result");
+      const eds::JsonValue* main = res ? res->find("main") : nullptr;
+      if (main) {
+        double cc = 0;
+        main->getNumber("capacitance", cc);
+        expect(near(cc, 50.0, 1e-6), "units ms/mV/uA still give C = 50 F/g (got " + std::to_string(cc) + ")");
+      } else {
+        expect(false, "unit-converted result/main present");
+      }
+    }
+  }
+  // units 覆盖：把电压列按 mV 解释（显式 units 传错时结果不同，验证覆盖生效）
+  {
+    std::string c = "mass = 2.0 mg\ntime,voltage,current\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(k) + "," + std::to_string(k) + ",0.001\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(100 + k) + "," + std::to_string(100 - k) + ",-0.001\n";
+    const auto r2 = eds::handleAnalyze("{\"fileName\":\"u2.csv\",\"content\":" + jstr(c) +
+                                       ",\"units\":{\"voltage\":\"mV\"},\"options\":{\"deltaV\":\"no-ir-drop\"}}", eds::Lang::Zh);
+    expect(r2.ok, "units override request ok");
+    if (r2.ok) {
+      eds::JsonValue root;
+      parseResp(r2, root);
+      const eds::JsonValue* res = root.find("result");
+      const eds::JsonValue* main = res ? res->find("main") : nullptr;
+      if (main) {
+        // V 列为 0..100 按 mV → 0..0.1 V，ΔV=0.1 → C = 1mA·100s/(2mg·0.1V) = 500 F/g
+        double cc = 0;
+        main->getNumber("capacitance", cc);
+        expect(near(cc, 500.0, 1e-4), "units override mV → C = 500 F/g (got " + std::to_string(cc) + ")");
+      } else {
+        expect(false, "units-override result/main present");
+      }
+    }
+  }
+}
+
+void testApiStatic() {
+  namespace fs = std::filesystem;
+  const fs::path root = fs::temp_directory_path() / "eds_api_static_test";
+  std::error_code ec;
+  fs::remove_all(root, ec);
+  fs::create_directories(root, ec);
+  auto writeFile = [&](const std::string& rel, const std::string& data) {
+    std::ofstream out(root / rel, std::ios::binary);
+    out << data;
+  };
+  writeFile("index.html", "<!doctype html><title>t</title>hello");
+  writeFile("app.js", "console.log(1);");
+  writeFile("style.css", "body{}");
+  writeFile("data.json", "{}");
+  writeFile("image.svg", "<svg/>");
+  const std::string rootStr = root.string();
+
+  // GET / → index.html
+  {
+    const auto r = eds::handleStatic("GET", "/", rootStr, eds::Lang::Zh);
+    expect(r.ok && r.status == 200, "static / → 200");
+    expect(r.contentType == "text/html; charset=utf-8", "static / content type html (got " + r.contentType + ")");
+    expect(r.content.find("hello") != std::string::npos, "static / serves index.html content");
+  }
+  // 子路径 + 查询串 + 片段
+  {
+    const auto r = eds::handleStatic("GET", "/app.js?v=1#x", rootStr, eds::Lang::Zh);
+    expect(r.ok && r.contentType == "application/javascript; charset=utf-8", "static app.js content type");
+    expect(r.content == "console.log(1);", "static app.js content");
+  }
+  {
+    const auto r = eds::handleStatic("GET", "/style.css", rootStr, eds::Lang::Zh);
+    expect(r.ok && r.contentType == "text/css; charset=utf-8", "static css content type");
+  }
+  {
+    const auto r = eds::handleStatic("GET", "/data.json", rootStr, eds::Lang::Zh);
+    expect(r.ok && r.contentType == "application/json; charset=utf-8", "static json content type");
+  }
+  {
+    const auto r = eds::handleStatic("GET", "/image.svg", rootStr, eds::Lang::Zh);
+    expect(r.ok && r.contentType == "image/svg+xml", "static svg content type");
+  }
+  // HEAD 允许
+  {
+    const auto r = eds::handleStatic("HEAD", "/", rootStr, eds::Lang::Zh);
+    expect(r.ok && r.status == 200, "static HEAD allowed");
+  }
+  // POST → 405
+  {
+    const auto r = eds::handleStatic("POST", "/", rootStr, eds::Lang::Zh);
+    expect(!r.ok && r.status == 405 && r.errorCode == "http.method", "static POST → 405");
+  }
+  // 不存在文件 → 404
+  {
+    const auto r = eds::handleStatic("GET", "/nope.js", rootStr, eds::Lang::Zh);
+    expect(!r.ok && r.status == 404 && r.errorCode == "http.not_found", "static missing file → 404");
+    const auto re = eds::handleStatic("GET", "/nope.js", rootStr, eds::Lang::En);
+    expect(re.content == "File not found", "404 text localized (en)");
+  }
+  // 上跳攻击
+  {
+    const auto r = eds::handleStatic("GET", "/../secret.txt", rootStr, eds::Lang::Zh);
+    expect(!r.ok && r.status == 404, "static ../ → 404");
+    const auto r2 = eds::handleStatic("GET", "/%2e%2e/secret.txt", rootStr, eds::Lang::Zh);
+    expect(!r2.ok && r2.status == 404, "static %2e%2e → 404");
+    const auto r3 = eds::handleStatic("GET", "/..%5csecret.txt", rootStr, eds::Lang::Zh);
+    expect(!r3.ok && r3.status == 404, "static %5c → 404");
+    const auto r4 = eds::handleStatic("GET", "/a:b", rootStr, eds::Lang::Zh);
+    expect(!r4.ok && r4.status == 404, "static colon path → 404");
+  }
+  // 目录不存在：/ 返回占位页 200，其他 404
+  {
+    const auto r = eds::handleStatic("GET", "/", (root / "missing").string(), eds::Lang::Zh);
+    expect(r.ok && r.status == 200 && r.content.find("前端") != std::string::npos, "missing web dir / → placeholder 200");
+    const auto re = eds::handleStatic("GET", "/", (root / "missing").string(), eds::Lang::En);
+    expect(re.ok && re.content.find("front-end") != std::string::npos, "placeholder localized (en)");
+    const auto r2 = eds::handleStatic("GET", "/x.js", (root / "missing").string(), eds::Lang::Zh);
+    expect(!r2.ok && r2.status == 404, "missing web dir file → 404");
+  }
+  // web 目录存在但没有 index.html：/ 返回占位页
+  {
+    const fs::path emptyRoot = fs::temp_directory_path() / "eds_api_static_empty";
+    fs::remove_all(emptyRoot, ec);
+    fs::create_directories(emptyRoot, ec);
+    const auto r = eds::handleStatic("GET", "/", emptyRoot.string(), eds::Lang::Zh);
+    expect(r.ok && r.status == 200 && r.content.find("web/index.html") != std::string::npos, "no index.html → placeholder");
+    fs::remove_all(emptyRoot, ec);
+  }
+  fs::remove_all(root, ec);
+}
+
+void testApiTranslate() {
+  // 核心层中文消息 → {code, zh, en}
+  const eds::Message m = eds::translateMessage("质量来自文件名 \"sample_2mg.csv\"（2 mg），已换算为 mg");
+  expect(!m.zh.empty() && !m.en.empty(), "translateMessage has zh and en");
+  expect(m.zh == m.en || m.en.find("2") != std::string::npos, "dynamic message en keeps number");
+  // 未知消息：英文回退为中文，不出现空串
+  const eds::Message mu = eds::translateMessage("这是未收录的新消息");
+  expect(!mu.en.empty() && mu.en == mu.zh, "unknown message falls back to zh (never empty)");
+  // 参数来源翻译
+  expect(eds::translateSource("参数行：mass = 2.0 mg") == "Parameter line: mass = 2.0 mg", "translateSource parameter line");
+  expect(eds::translateSource("文件名：gcd2mg.csv") == "File name: gcd2mg.csv", "translateSource file name");
+  expect(eds::translateSource("").empty(), "translateSource empty");
+  // 消息 JSON 数组
+  const eds::Json arr = eds::messagesJson({"没有找到数据行（文件可能只有注释或参数行）"});
+  const std::string dumped = arr.dump();
+  expect(dumped.find("\"code\"") != std::string::npos && dumped.find("\"en\"") != std::string::npos, "messagesJson has code and en");
+}
+
 }  // namespace
 
 int main() {
@@ -941,6 +1477,15 @@ int main() {
   testGcdCvErrors();
   testMethodSwitches();
   testMethodLayer();
+  testApiParse();
+  testApiParseErrors();
+  testApiAnalyzeGcd();
+  testApiAnalyzeGcdTwoElectrode();
+  testApiAnalyzeCv();
+  testApiAnalyzeErrors();
+  testApiBase64AndUnits();
+  testApiStatic();
+  testApiTranslate();
   std::printf("%s: %d checks, %d failure(s)\n", g_failures == 0 ? "OK" : "FAILED", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
