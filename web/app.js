@@ -31,6 +31,29 @@
   };
   var UNIT_LABEL = { ug: 'μg', uA: 'μA', 'uA/g': 'μA/g' };
 
+  var DEFAULT_OPTIONS = {
+    system: 'three-electrode',
+    massBasis: 'single-electrode',
+    deltaV: 'exclude-ir-drop',
+    gcdMethod: 'full-average',
+    energy: 'integral',
+    efficiency: 'both',
+    cycleMode: 'last',
+    cycleIndex: 1,
+    basis: 'material'
+  };
+  var OPTION_DEFS = [
+    { key: 'system', values: ['three-electrode', 'two-electrode'] },
+    { key: 'massBasis', values: ['single-electrode', 'total-mass'] },
+    { key: 'deltaV', values: ['exclude-ir-drop', 'no-ir-drop', 'half-window'] },
+    { key: 'gcdMethod', values: ['full-average', 'slope-half-window'] },
+    { key: 'energy', values: ['integral', 'half-c-dv2'] },
+    { key: 'efficiency', values: ['both', 'coulomb', 'energy'] },
+    { key: 'cycleMode', values: ['last', 'specified', 'all'] },
+    { key: 'cycleIndex', type: 'number' },
+    { key: 'basis', values: ['material', 'device'] }
+  ];
+
   var I18N = {
     zh: {
       'app.title': '电化学数据工作台',
@@ -94,6 +117,7 @@
       'need.col.pick': '请选择…',
       'need.col.option': '第 {i} 列：{name}',
       'need.invalid': '必须填入大于 0 的数值',
+      'need.invalidCycle': '必须填入不小于 1 的整数',
       'need.placeholder': '数值',
 
       'btn.analyze': '开始计算',
@@ -111,7 +135,69 @@
       'result.scanRate': '扫描速率 v',
       'result.integral': '积分 ∫|I|dV',
       'result.cycle': '代表循环',
-      'result.note': '当前为最小结果展示；完整指标卡、GCD / CV 曲线、口径面板与方法学复制将在后续版本加入。',
+      'result.tCharge': '充电时长 t_充',
+      'result.tDischarge': '放电时长 t_放',
+      'result.chargeIn': '充入容量 Q_充',
+      'result.chargeOut': '放出容量 Q_放',
+      'result.cycles.title': '各循环明细（共 {n} 圈）',
+      'result.cycles.more': '仅显示前 {n} 圈；完整数据请在后续导出功能中获取。',
+      'result.col.index': '圈号',
+      'result.col.etaCoulomb': '库伦效率 η_c (%)',
+      'result.col.etaEnergy': '能量效率 η_E (%)',
+
+      'chart.gcd.vt': '电压–时间曲线（V–t）',
+      'chart.gcd.it': '电流–时间曲线（I–t）',
+      'chart.cv.iv': '电流–电压曲线（I–V）',
+      'chart.cv.vt': '电压–时间曲线（V–t）',
+      'chart.x.t': '时间 (s)',
+      'chart.x.v': '电压 (V)',
+      'chart.y.v': '电压 (V)',
+      'chart.y.i': '电流 (A)',
+      'chart.empty': '有效数据点不足，无法绘制曲线',
+
+      'options.title': '口径面板',
+      'options.col.opt': '口径',
+      'options.col.value': '取值',
+      'options.col.state': '状态',
+      'options.note': '默认值即规范口径；改动任一项会立即按新口径重新计算。',
+      'option.default': '默认',
+      'option.nondefault': '非默认',
+      'option.allDefault': '本次计算全部使用默认口径。',
+      'option.currentNonDefault': '当前所选的非默认口径：{list}',
+      'option.sep': '；',
+      'opt.system.label': '电极体系',
+      'opt.system.three-electrode': '三电极（单电极）',
+      'opt.system.two-electrode': '两电极（器件）',
+      'opt.massBasis.label': '质量口径',
+      'opt.massBasis.single-electrode': '单电极活性物质质量 m_e',
+      'opt.massBasis.total-mass': '两电极总质量 m_total',
+      'opt.deltaV.label': '电压窗口 ΔV（GCD）',
+      'opt.deltaV.exclude-ir-drop': '放电段扣除 IR drop',
+      'opt.deltaV.no-ir-drop': '首尾点压降，不扣 IR drop',
+      'opt.deltaV.half-window': '半窗口（EDLC 线性近似）',
+      'opt.gcdMethod.label': 'GCD 电容算法',
+      'opt.gcdMethod.full-average': '全程平均 I·Δt/ΔV',
+      'opt.gcdMethod.slope-half-window': '半窗斜率',
+      'opt.energy.label': '能量算法',
+      'opt.energy.integral': '∫V·I dt 积分',
+      'opt.energy.half-c-dv2': '½·C·ΔV²（线性 EDLC）',
+      'opt.efficiency.label': '效率显示',
+      'opt.efficiency.both': '库伦效率 + 能量效率',
+      'opt.efficiency.coulomb': '仅库伦效率 η_c',
+      'opt.efficiency.energy': '仅能量效率 η_E',
+      'opt.cycleMode.label': '多圈处理（GCD）',
+      'opt.cycleMode.last': '末圈',
+      'opt.cycleMode.specified': '指定圈',
+      'opt.cycleMode.all': '全部圈',
+      'opt.cycleIndex.label': '指定循环号（GCD）',
+      'opt.basis.label': '归一化基准',
+      'opt.basis.material': '材料级（按活性物质质量）',
+      'opt.basis.device': '器件级',
+
+      'method.title': '方法学说明',
+      'method.copy': '复制方法学说明',
+      'method.copied': '已复制',
+      'method.copyFail': '复制失败，请手动选择文本',
 
       'err.ext': '不支持的文件类型：{ext}（仅支持 .csv / .tsv / .txt / .dat）',
       'err.noExt': '（无扩展名）',
@@ -206,6 +292,7 @@
       'need.col.pick': 'Choose…',
       'need.col.option': 'Column {i}: {name}',
       'need.invalid': 'must be a number greater than 0',
+      'need.invalidCycle': 'must be an integer of at least 1',
       'need.placeholder': 'value',
 
       'btn.analyze': 'Calculate',
@@ -223,7 +310,69 @@
       'result.scanRate': 'Scan rate v',
       'result.integral': 'Integral ∫|I|dV',
       'result.cycle': 'Representative cycle',
-      'result.note': 'This is a minimal result view; metric cards, GCD / CV curves, the options panel and method-text copy will arrive in later versions.',
+      'result.tCharge': 'Charge time t_charge',
+      'result.tDischarge': 'Discharge time t_discharge',
+      'result.chargeIn': 'Charge capacity Q_in',
+      'result.chargeOut': 'Discharge capacity Q_out',
+      'result.cycles.title': 'Per-cycle details ({n} cycles)',
+      'result.cycles.more': 'Showing the first {n} cycles only; use export for the full data.',
+      'result.col.index': 'Cycle',
+      'result.col.etaCoulomb': 'Coulombic efficiency η_c (%)',
+      'result.col.etaEnergy': 'Energy efficiency η_E (%)',
+
+      'chart.gcd.vt': 'Voltage–time curve (V–t)',
+      'chart.gcd.it': 'Current–time curve (I–t)',
+      'chart.cv.iv': 'Current–voltage curve (I–V)',
+      'chart.cv.vt': 'Voltage–time curve (V–t)',
+      'chart.x.t': 'Time (s)',
+      'chart.x.v': 'Voltage (V)',
+      'chart.y.v': 'Voltage (V)',
+      'chart.y.i': 'Current (A)',
+      'chart.empty': 'Not enough valid data points to draw the curve',
+
+      'options.title': 'Calculation options',
+      'options.col.opt': 'Option',
+      'options.col.value': 'Value',
+      'options.col.state': 'Status',
+      'options.note': 'Defaults follow the protocol; changing any option recalculates immediately.',
+      'option.default': 'default',
+      'option.nondefault': 'non-default',
+      'option.allDefault': 'All settings are at their default values for this run.',
+      'option.currentNonDefault': 'Selected non-default options: {list}',
+      'option.sep': '; ',
+      'opt.system.label': 'Electrode system',
+      'opt.system.three-electrode': 'three-electrode (single electrode)',
+      'opt.system.two-electrode': 'two-electrode (device)',
+      'opt.massBasis.label': 'Mass basis',
+      'opt.massBasis.single-electrode': 'single-electrode active mass m_e',
+      'opt.massBasis.total-mass': 'total mass of both electrodes m_total',
+      'opt.deltaV.label': 'Voltage window ΔV (GCD)',
+      'opt.deltaV.exclude-ir-drop': 'discharge segment, IR drop excluded',
+      'opt.deltaV.no-ir-drop': 'first-to-last drop, no IR-drop correction',
+      'opt.deltaV.half-window': 'half window (linear EDLC approximation)',
+      'opt.gcdMethod.label': 'GCD capacitance method',
+      'opt.gcdMethod.full-average': 'full-segment average I·Δt/ΔV',
+      'opt.gcdMethod.slope-half-window': 'half-window slope',
+      'opt.energy.label': 'Energy method',
+      'opt.energy.integral': 'integral ∫V·I dt',
+      'opt.energy.half-c-dv2': '½·C·ΔV² (linear EDLC)',
+      'opt.efficiency.label': 'Efficiency shown',
+      'opt.efficiency.both': 'Coulombic + energy',
+      'opt.efficiency.coulomb': 'Coulombic η_c only',
+      'opt.efficiency.energy': 'Energy η_E only',
+      'opt.cycleMode.label': 'Multi-cycle handling (GCD)',
+      'opt.cycleMode.last': 'last cycle',
+      'opt.cycleMode.specified': 'specified cycle',
+      'opt.cycleMode.all': 'all cycles',
+      'opt.cycleIndex.label': 'Cycle number (GCD)',
+      'opt.basis.label': 'Normalization basis',
+      'opt.basis.material': 'material level (per active mass)',
+      'opt.basis.device': 'device level',
+
+      'method.title': 'Methods text',
+      'method.copy': 'Copy methods text',
+      'method.copied': 'Copied',
+      'method.copyFail': 'Copy failed — select the text manually',
 
       'err.ext': 'Unsupported file type: {ext} (only .csv / .tsv / .txt / .dat)',
       'err.noExt': '(no extension)',
@@ -274,10 +423,12 @@
       scan: { text: '', unit: 'mV/s' }
     },
     result: null,
+    options: null,
     parsing: false,
     parseAlert: null,
     analyzeAlert: null
   };
+  var analyzeSeq = 0; // last-request-wins token for /api/analyze
 
   // ------------------------------------------------------------------
   // pure helpers (also exercised by node tests via module.exports)
@@ -399,7 +550,8 @@
       scanRate: false,
       cols: { time: false, voltage: false, current: false },
       values: { massMg: 0, currentMa: 0, scanRateMvS: 0 },
-      invalid: { mass: false, current: false, scanRate: false }
+      invalid: { mass: false, current: false, scanRate: false },
+      cycleIndex: false
     };
 
     if (type === 'eis') { res.reason = 'eis'; return res; }
@@ -433,6 +585,11 @@
 
     res.ok = !res.type && !res.mass && !res.current && !res.scanRate &&
       !res.cols.time && !res.cols.voltage && !res.cols.current;
+    if (st.options && st.options.cycleMode === 'specified') {
+      var ci = st.options.cycleIndex;
+      res.cycleIndex = !(typeof ci === 'number' && isFinite(ci) && Math.floor(ci) === ci && ci >= 1);
+      if (res.cycleIndex) res.ok = false;
+    }
     return res;
   }
 
@@ -454,6 +611,14 @@
     if (res.values.currentMa > 0) req.currentMa = res.values.currentMa;
     if (res.values.scanRateMvS > 0) req.scanRateMvS = res.values.scanRateMvS;
     if (st.sampleName) req.sampleName = st.sampleName;
+    if (st.options) {
+      req.options = {};
+      for (var ok in DEFAULT_OPTIONS) {
+        req.options[ok] = st.options[ok] !== undefined ? st.options[ok] : DEFAULT_OPTIONS[ok];
+      }
+      var ci = req.options.cycleIndex;
+      if (!(typeof ci === 'number' && isFinite(ci) && Math.floor(ci) === ci && ci >= 1)) delete req.options.cycleIndex;
+    }
     return req;
   }
 
@@ -530,7 +695,8 @@
       columns: state.columns,
       testType: state.testType,
       sampleName: state.sampleName,
-      fields: state.fields
+      fields: state.fields,
+      options: state.options
     };
   }
 
@@ -555,7 +721,9 @@
   }
 
   function clearResult() {
+    analyzeSeq++;
     state.result = null;
+    state.options = null;
     state.analyzeAlert = null;
     renderAnalyzeAlert();
     renderResult();
@@ -867,24 +1035,335 @@
     els.analyzeBtn.disabled = !res.ok || state.parsing;
   }
 
+  // ------------------------------------------------------------------
+  // D8: charts (hand-written SVG), options panel, methods text
+  // ------------------------------------------------------------------
+  function niceTicks(min, max, count) {
+    count = count || 5;
+    if (!isFinite(min) || !isFinite(max)) return null;
+    if (min > max) { var swap = min; min = max; max = swap; }
+    if (min === max) {
+      var pad = Math.abs(min) > 1e-12 ? Math.abs(min) * 0.1 : 1;
+      min -= pad; max += pad;
+    }
+    var raw = (max - min) / count;
+    var mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var norm = raw / mag;
+    var mult = norm <= 1 ? 1 : (norm <= 2 ? 2 : (norm <= 5 ? 5 : 10));
+    var step = mag * mult;
+    var lo = Math.floor(min / step + 1e-9) * step;
+    var hi = Math.ceil(max / step - 1e-9) * step;
+    var n = Math.round((hi - lo) / step);
+    if (!(n >= 1) || n > 40) return null;
+    var ticks = [];
+    for (var i = 0; i <= n; i++) ticks.push(lo + i * step);
+    return { min: lo, max: hi, step: step, ticks: ticks };
+  }
+
+  function fmtTick(v, step) {
+    if (Math.abs(v) <= Math.abs(step) * 1e-9) return '0';
+    var dec = Math.min(10, Math.max(0, 1 - Math.floor(Math.log(Math.abs(step)) / Math.LN10)));
+    var s = v.toFixed(dec);
+    if (s.indexOf('.') >= 0) s = s.replace(/0+$/, '').replace(/\.$/, '');
+    if (s === '-0') s = '0';
+    return s;
+  }
+
+  /**
+   * Build one line-chart figure as an HTML string (pure; no DOM needed).
+   * Returns '' when fewer than 2 finite points are available.
+   */
+  function svgLineChart(spec) {
+    var w = spec.width || 640;
+    var h = spec.height || 320;
+    var m = { l: 64, r: 16, t: 14, b: 44 };
+    var pw = w - m.l - m.r;
+    var ph = h - m.t - m.b;
+    var rawX = spec.xs || [], rawY = spec.ys || [];
+    var n = Math.min(rawX.length, rawY.length);
+    var xs = [], ys = [];
+    for (var i = 0; i < n; i++) {
+      if (rawX[i] === null || rawY[i] === null || rawX[i] === '' || rawY[i] === '') continue;
+      var xv = Number(rawX[i]), yv = Number(rawY[i]);
+      if (!isFinite(xv) || !isFinite(yv)) continue;
+      xs.push(xv); ys.push(yv);
+    }
+    if (xs.length < 2) return '';
+    var xmin = xs[0], xmax = xs[0], ymin = ys[0], ymax = ys[0];
+    for (var j = 1; j < xs.length; j++) {
+      if (xs[j] < xmin) xmin = xs[j];
+      if (xs[j] > xmax) xmax = xs[j];
+      if (ys[j] < ymin) ymin = ys[j];
+      if (ys[j] > ymax) ymax = ys[j];
+    }
+    var xt = niceTicks(xmin, xmax, 6) || niceTicks(xmin, xmax, 4);
+    var yt = niceTicks(ymin, ymax, 5) || niceTicks(ymin, ymax, 4);
+    if (!xt || !yt) return '';
+    var sx = function (v) { return m.l + (v - xt.min) / (xt.max - xt.min) * pw; };
+    var sy = function (v) { return m.t + ph - (v - yt.min) / (yt.max - yt.min) * ph; };
+
+    var out = '';
+    var k;
+    for (k = 0; k < yt.ticks.length; k++) {
+      var gy = sy(yt.ticks[k]);
+      out += '<line x1="' + m.l + '" y1="' + gy.toFixed(1) + '" x2="' + (m.l + pw) + '" y2="' + gy.toFixed(1) + '" stroke="#e6ebf1" stroke-width="1"></line>';
+      out += '<line x1="' + (m.l - 4) + '" y1="' + gy.toFixed(1) + '" x2="' + m.l + '" y2="' + gy.toFixed(1) + '" stroke="#94a3b8" stroke-width="1"></line>';
+      out += '<text x="' + (m.l - 8) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(fmtTick(yt.ticks[k], yt.step)) + '</text>';
+    }
+    for (k = 0; k < xt.ticks.length; k++) {
+      var gx = sx(xt.ticks[k]);
+      out += '<line x1="' + gx.toFixed(1) + '" y1="' + m.t + '" x2="' + gx.toFixed(1) + '" y2="' + (m.t + ph) + '" stroke="#f0f3f7" stroke-width="1"></line>';
+      out += '<line x1="' + gx.toFixed(1) + '" y1="' + (m.t + ph) + '" x2="' + gx.toFixed(1) + '" y2="' + (m.t + ph + 4) + '" stroke="#94a3b8" stroke-width="1"></line>';
+      out += '<text x="' + gx.toFixed(1) + '" y="' + (m.t + ph + 17) + '" text-anchor="middle" font-size="11" fill="#64748b">' + esc(fmtTick(xt.ticks[k], xt.step)) + '</text>';
+    }
+    out += '<line x1="' + m.l + '" y1="' + m.t + '" x2="' + m.l + '" y2="' + (m.t + ph) + '" stroke="#94a3b8" stroke-width="1"></line>';
+    out += '<line x1="' + m.l + '" y1="' + (m.t + ph) + '" x2="' + (m.l + pw) + '" y2="' + (m.t + ph) + '" stroke="#94a3b8" stroke-width="1"></line>';
+
+    // decimate very long series for rendering (<= 600 points, endpoints kept)
+    var maxPts = 600;
+    var idxs = [];
+    if (xs.length <= maxPts) {
+      for (j = 0; j < xs.length; j++) idxs.push(j);
+    } else {
+      var stepIdx = (xs.length - 1) / (maxPts - 1);
+      for (j = 0; j < maxPts; j++) idxs.push(Math.round(j * stepIdx));
+    }
+    var d = '';
+    for (k = 0; k < idxs.length; k++) {
+      var jj = idxs[k];
+      d += (k === 0 ? 'M' : ' L') + sx(xs[jj]).toFixed(1) + ' ' + sy(ys[jj]).toFixed(1);
+    }
+    out += '<path d="' + d + '" fill="none" stroke="#0f766e" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"></path>';
+
+    if (spec.xLabel) out += '<text x="' + (m.l + pw / 2).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" font-size="12" fill="#475569">' + esc(spec.xLabel) + '</text>';
+    if (spec.yLabel) out += '<text transform="rotate(-90 16 ' + (m.t + ph / 2).toFixed(1) + ')" x="16" y="' + (m.t + ph / 2).toFixed(1) + '" text-anchor="middle" font-size="12" fill="#475569">' + esc(spec.yLabel) + '</text>';
+
+    return '<figure class="chart"><figcaption class="chart-title">' + esc(spec.title || '') + '</figcaption>' +
+      '<svg viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(spec.title || '') + '" preserveAspectRatio="xMidYMid meet">' + out + '</svg></figure>';
+  }
+
+  function chartOrEmpty(title, xLabel, yLabel, xs, ys) {
+    var svg = svgLineChart({ title: title, xLabel: xLabel, yLabel: yLabel, xs: xs, ys: ys });
+    if (svg) return svg;
+    return '<figure class="chart chart-empty"><figcaption class="chart-title">' + esc(title) + '</figcaption>' +
+      '<p class="muted">' + esc(t('chart.empty')) + '</p></figure>';
+  }
+
+  function finiteCount(arr) {
+    var n = 0;
+    if (!arr) return 0;
+    for (var i = 0; i < arr.length; i++) {
+      if (typeof arr[i] === 'number' && isFinite(arr[i])) n++;
+    }
+    return n;
+  }
+
+  // Optional I-t chart (constant-current GCD carries no current column): skip it
+  // instead of showing an "insufficient data" placeholder.
+  function buildCharts(d) {
+    var s = d.series || {};
+    var list = [];
+    if (d.testType === 'GCD') {
+      list.push(chartOrEmpty(t('chart.gcd.vt'), t('chart.x.t'), t('chart.y.v'), s.t, s.v));
+      if (finiteCount(s.i) >= 2) list.push(chartOrEmpty(t('chart.gcd.it'), t('chart.x.t'), t('chart.y.i'), s.t, s.i));
+    } else if (d.testType === 'CV') {
+      list.push(chartOrEmpty(t('chart.cv.iv'), t('chart.x.v'), t('chart.y.i'), s.v, s.i));
+      list.push(chartOrEmpty(t('chart.cv.vt'), t('chart.x.t'), t('chart.y.v'), s.t, s.v));
+    }
+    return list;
+  }
+
+  function normalizeOptions(o) {
+    var out = {};
+    for (var k in DEFAULT_OPTIONS) {
+      if (!Object.prototype.hasOwnProperty.call(DEFAULT_OPTIONS, k)) continue;
+      var dv = DEFAULT_OPTIONS[k];
+      if (o && Object.prototype.hasOwnProperty.call(o, k) && o[k] !== undefined && o[k] !== null) {
+        if (typeof dv === 'number') {
+          var n = Number(o[k]);
+          out[k] = isFinite(n) ? n : dv;
+        } else {
+          out[k] = String(o[k]);
+        }
+      } else {
+        out[k] = dv;
+      }
+    }
+    return out;
+  }
+
+  function currentOptions() {
+    if (!state.options) {
+      state.options = normalizeOptions(state.result && state.result.options);
+    }
+    return state.options;
+  }
+
+  function nonDefaultText(d) {
+    if (!d || !d.nonDefault) return '';
+    if (typeof d.nonDefault === 'string') return d.nonDefault;
+    if (state.lang === 'en') return d.nonDefault.en || d.nonDefault.zh || '';
+    return d.nonDefault.zh || d.nonDefault.en || '';
+  }
+
+  function optionChoiceText(def, val) {
+    if (def.type === 'number') return String(val);
+    return t('opt.' + def.key + '.' + val);
+  }
+
+  /** Local summary used while no server result is on screen (e.g. after a failed re-run). */
+  function localNonDefaultText(o) {
+    var parts = [];
+    OPTION_DEFS.forEach(function (def) {
+      if (def.key === 'cycleIndex' && o.cycleMode !== 'specified') return;
+      var val = o[def.key] !== undefined ? o[def.key] : DEFAULT_OPTIONS[def.key];
+      if (String(val) !== String(DEFAULT_OPTIONS[def.key])) {
+        parts.push(t('opt.' + def.key + '.label') + '=' + optionChoiceText(def, val));
+      }
+    });
+    if (!parts.length) return '';
+    return t('option.currentNonDefault', { list: parts.join(t('option.sep')) });
+  }
+
+  function renderOptionsPanel() {
+    var d = state.result;
+    if (!els.optionsPanel) return;
+    if (!d && !state.options) {
+      els.optionsPanel.hidden = true;
+      return;
+    }
+    els.optionsPanel.hidden = false;
+    var o = currentOptions();
+    var inv = computeMissing(readState()).cycleIndex;
+    var rows = '';
+    OPTION_DEFS.forEach(function (def) {
+      if (def.key === 'cycleIndex' && o.cycleMode !== 'specified') return;
+      var val = o[def.key] !== undefined ? o[def.key] : DEFAULT_OPTIONS[def.key];
+      var label = t('opt.' + def.key + '.label');
+      var control;
+      if (def.type === 'number') {
+        control = '<input type="number" min="1" step="1" class="opt-number" data-opt="' + def.key + '" value="' + esc(val) + '" aria-label="' + esc(label) + '">' +
+          '<span class="need-error opt-error"' + (inv ? '' : ' hidden') + '>' + esc(t('need.invalidCycle')) + '</span>';
+      } else {
+        control = '<select class="opt-select" data-opt="' + def.key + '" aria-label="' + esc(label) + '">' +
+          def.values.map(function (v) {
+            return '<option value="' + esc(v) + '"' + (String(v) === String(val) ? ' selected' : '') + '>' +
+              esc(t('opt.' + def.key + '.' + v)) + '</option>';
+          }).join('') + '</select>';
+      }
+      var isNonDefault = String(val) !== String(DEFAULT_OPTIONS[def.key]);
+      var badge = isNonDefault
+        ? '<span class="opt-badge">' + esc(t('option.nondefault')) + '</span>'
+        : '<span class="opt-default">' + esc(t('option.default')) + '</span>';
+      rows += '<tr data-optrow="' + def.key + '"' + (def.key === 'cycleIndex' && inv ? ' class="opt-invalid"' : '') + '>' +
+        '<td>' + esc(label) + '</td>' +
+        '<td>' + control + '</td>' +
+        '<td>' + badge + '</td></tr>';
+    });
+    els.optionsBody.innerHTML = rows;
+    var nd = nonDefaultText(d) || localNonDefaultText(o);
+    els.optionsSummary.textContent = nd || t('option.allDefault');
+    els.optionsSummary.classList.toggle('amber', !!nd);
+  }
+
+  function renderMethodPanel() {
+    var d = state.result;
+    if (!d || !d.method || !els.methodPanel) {
+      if (els.methodPanel) els.methodPanel.hidden = true;
+      return;
+    }
+    var text = state.lang === 'en'
+      ? (d.method.en || d.method.zh || '')
+      : (d.method.zh || d.method.en || '');
+    els.methodPanel.hidden = false;
+    els.methodText.textContent = text;
+    els.copyMethodBtn.textContent = t('method.copy');
+  }
+
+  function updateCycleIndexError() {
+    var inv = computeMissing(readState()).cycleIndex;
+    if (!els.optionsBody) return;
+    var row = els.optionsBody.querySelector('tr[data-optrow="cycleIndex"]');
+    if (!row) return;
+    row.classList.toggle('opt-invalid', !!inv);
+    var err = row.querySelector('.opt-error');
+    if (err) err.hidden = !inv;
+  }
+
   function metric(label, value, unit) {
     return '<div class="metric"><div class="m-label">' + esc(label) + '</div>' +
       '<div class="m-value">' + esc(value) +
       (unit ? '<span class="m-unit">' + esc(unit) + '</span>' : '') + '</div></div>';
   }
 
+  function pct(v) {
+    return v === null || v === undefined ? null : v * 100;
+  }
+
+  function buildCyclesHtml(d, twoElectrode) {
+    var cycles = d.result && d.result.cycles;
+    if (d.testType !== 'GCD' || !cycles || !cycles.length) return '';
+    var cols = [
+      { label: t('result.col.index'), get: function (c) { return c.index; }, unit: '' },
+      { label: t('result.capacitance'), get: function (c) { return fmtNum(c.capacitance); }, unit: 'F/g' }
+    ];
+    if (twoElectrode) cols.push({ label: t('result.capacitanceTotal'), get: function (c) { return fmtNum(c.capacitanceTotal); }, unit: 'F/g' });
+    cols.push({ label: t('result.col.etaCoulomb'), get: function (c) { return fmtNum(pct(c.etaCoulomb)); }, unit: '' });
+    cols.push({ label: t('result.col.etaEnergy'), get: function (c) { return fmtNum(pct(c.etaEnergy)); }, unit: '' });
+    cols.push({ label: t('result.totalEnergy'), get: function (c) { return fmtNum(c.energy); }, unit: 'Wh/kg' });
+    cols.push({ label: t('result.totalPower'), get: function (c) { return fmtNum(c.power); }, unit: 'W/kg' });
+    cols.push({ label: t('result.irDrop'), get: function (c) { return fmtNum(c.irDrop); }, unit: 'V' });
+    cols.push({ label: t('result.deltaV'), get: function (c) { return fmtNum(c.deltaV); }, unit: 'V' });
+    cols.push({ label: t('result.tCharge'), get: function (c) { return fmtNum(c.tCharge); }, unit: 's' });
+    cols.push({ label: t('result.tDischarge'), get: function (c) { return fmtNum(c.tDischarge); }, unit: 's' });
+    var curIdx = d.result.main && d.result.main.index;
+    var shown = cycles.slice(0, 200);
+    var head = cols.map(function (c) {
+      return '<th>' + esc(c.label) + (c.unit ? ' (' + esc(c.unit) + ')' : '') + '</th>';
+    }).join('');
+    var body = shown.map(function (cy) {
+      var tds = cols.map(function (c) {
+        return '<td>' + esc(c.get(cy)) + '</td>';
+      }).join('');
+      return '<tr' + (cy.index === curIdx ? ' class="cycle-current"' : '') + '>' + tds + '</tr>';
+    }).join('');
+    var more = cycles.length > shown.length
+      ? '<p class="field-note">' + esc(t('result.cycles.more', { n: shown.length })) + '</p>' : '';
+    return '<details class="cycles-box" id="cyclesBox"' + (cycles.length > 1 ? ' open' : '') + '>' +
+      '<summary>' + esc(t('result.cycles.title', { n: cycles.length })) + '</summary>' +
+      '<div class="table-wrap cycles-wrap"><table class="cycle-table"><thead><tr>' + head + '</tr></thead>' +
+      '<tbody>' + body + '</tbody></table></div>' + more + '</details>';
+  }
+
   function renderResult() {
-    if (!state.result) {
+    if (!state.result && !state.options) {
       els.resultCard.hidden = true;
       els.resultBody.innerHTML = '';
+      renderOptionsPanel();
+      renderMethodPanel();
+      return;
+    }
+    els.resultCard.hidden = false;
+    if (!state.result) {
+      // No result on screen (e.g. the re-run failed) but keep the options panel
+      // reachable so the user can fix the setting that caused the error.
+      els.resultBody.innerHTML = '';
+      renderOptionsPanel();
+      renderMethodPanel();
       return;
     }
     var d = state.result;
-    els.resultCard.hidden = false;
     var meta = [];
     if (d.fileName) meta.push(d.fileName);
     if (d.sampleName) meta.push(t('param.sample') + ': ' + d.sampleName);
     var html = meta.length ? '<p class="result-meta">' + esc(meta.join(' · ')) + '</p>' : '';
+
+    var nd = nonDefaultText(d);
+    if (nd) html += '<div class="alert alert-warn result-banner" id="nonDefaultBanner">' + esc(nd) + '</div>';
+
+    var charts = buildCharts(d);
+    if (charts.length) html += '<div class="charts" id="resultCharts">' + charts.join('') + '</div>';
+
     var grid = [];
     var twoElectrode = !!(d.options && d.options.system === 'two-electrode');
     if (d.testType === 'GCD') {
@@ -894,10 +1373,14 @@
       if (twoElectrode) grid.push(metric(t('result.capacitanceTotal'), fmtNum(m.capacitanceTotal), 'F/g'));
       grid.push(metric(t('result.totalEnergy'), fmtNum(m.energy), 'Wh/kg'));
       grid.push(metric(t('result.totalPower'), fmtNum(m.power), 'W/kg'));
-      grid.push(metric(t('result.etaCoulomb'), fmtNum(m.etaCoulomb != null ? m.etaCoulomb * 100 : null), '%'));
-      grid.push(metric(t('result.etaEnergy'), fmtNum(m.etaEnergy != null ? m.etaEnergy * 100 : null), '%'));
+      grid.push(metric(t('result.etaCoulomb'), fmtNum(pct(m.etaCoulomb)), '%'));
+      grid.push(metric(t('result.etaEnergy'), fmtNum(pct(m.etaEnergy)), '%'));
       grid.push(metric(t('result.irDrop'), fmtNum(m.irDrop), 'V'));
       grid.push(metric(t('result.deltaV'), fmtNum(m.deltaV), 'V'));
+      grid.push(metric(t('result.tCharge'), fmtNum(m.tCharge), 's'));
+      grid.push(metric(t('result.tDischarge'), fmtNum(m.tDischarge), 's'));
+      grid.push(metric(t('result.chargeIn'), fmtNum(m.chargeIn), 'C'));
+      grid.push(metric(t('result.chargeOut'), fmtNum(m.chargeOut), 'C'));
     } else if (d.testType === 'CV') {
       var c = d.result || {};
       grid.push(metric(t('result.capacitance'), fmtNum(c.capacitance), 'F/g'));
@@ -907,11 +1390,94 @@
       grid.push(metric(t('result.integral'), fmtNum(c.integral), 'A·V'));
     }
     html += '<div class="result-grid">' + grid.join('') + '</div>';
+    html += buildCyclesHtml(d, twoElectrode);
     if (d.warnings && d.warnings.length) {
       html += '<div class="alert alert-warn" style="margin-top:12px">' +
         d.warnings.map(function (w) { return '<div>' + esc(msgText(w)) + '</div>'; }).join('') + '</div>';
     }
     els.resultBody.innerHTML = html;
+    renderOptionsPanel();
+    renderMethodPanel();
+  }
+
+  // ------------------------------------------------------------------
+  // D8: option edits, methods copy
+  // ------------------------------------------------------------------
+  function copyToClipboard(text) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text);
+    }
+    return new Promise(function (resolve, reject) {
+      try {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (ok) resolve(); else reject(new Error('copy failed'));
+      } catch (err) { reject(err); }
+    });
+  }
+
+  var copyTimer = null;
+  function flashCopyBtn(msg) {
+    if (!els.copyMethodBtn) return;
+    els.copyMethodBtn.textContent = msg;
+    if (copyTimer) clearTimeout(copyTimer);
+    copyTimer = setTimeout(function () {
+      if (els.copyMethodBtn) els.copyMethodBtn.textContent = t('method.copy');
+    }, 1600);
+  }
+
+  function onCopyMethod() {
+    var d = state.result;
+    if (!d || !d.method) return;
+    var text = state.lang === 'en'
+      ? (d.method.en || d.method.zh || '')
+      : (d.method.zh || d.method.en || '');
+    if (!text) return;
+    copyToClipboard(text).then(function () {
+      flashCopyBtn(t('method.copied'));
+    }).catch(function () {
+      flashCopyBtn(t('method.copyFail'));
+    });
+  }
+
+  function onOptionInput(e) {
+    var el = e.target;
+    if (!el || !el.getAttribute) return;
+    if (el.getAttribute('data-opt') !== 'cycleIndex') return;
+    var o = currentOptions();
+    var raw = String(el.value == null ? '' : el.value).trim();
+    var n = raw === '' ? NaN : Number(raw);
+    var valid = isFinite(n) && Math.floor(n) === n && n >= 1;
+    o.cycleIndex = valid ? n : raw;
+    updateCycleIndexError();
+    refreshNeedState();
+  }
+
+  function onOptionChange(e) {
+    var el = e.target;
+    if (!el || !el.getAttribute) return;
+    var key = el.getAttribute('data-opt');
+    if (!key || !Object.prototype.hasOwnProperty.call(DEFAULT_OPTIONS, key)) return;
+    var o = currentOptions();
+    if (key === 'cycleIndex') {
+      var raw = String(el.value == null ? '' : el.value).trim();
+      var n = raw === '' ? NaN : Number(raw);
+      var valid = isFinite(n) && Math.floor(n) === n && n >= 1;
+      o.cycleIndex = valid ? n : raw;
+    } else {
+      o[key] = el.value;
+    }
+    renderOptionsPanel();
+    refreshNeedState();
+    var res = computeMissing(readState());
+    if (res.ok && state.options && !state.parsing) runAnalyze();
   }
 
   // ------------------------------------------------------------------
@@ -935,6 +1501,7 @@
       scan: { text: '', unit: 'mV/s' }
     };
     state.result = null;
+    state.options = null;
     state.analyzeAlert = null;
   }
 
@@ -964,9 +1531,11 @@
 
   function handleFile(file) {
     if (!file || state.parsing) return;
+    analyzeSeq++;
     state.parsed = null;
     state.file = null;
     state.result = null;
+    state.options = null;
     state.analyzeAlert = null;
     state.parseAlert = null;
     showFileChip(file);
@@ -1087,6 +1656,7 @@
 
   function runAnalyze() {
     if (!state.parsed || state.parsing) return;
+    var mySeq = ++analyzeSeq;
     var st = readState();
     var res = computeMissing(st);
     if (!res.ok) {
@@ -1105,6 +1675,7 @@
     }).then(function (resp) {
       return readJson(resp).then(function (data) { return { resp: resp, data: data }; });
     }).then(function (out) {
+      if (mySeq !== analyzeSeq) return;
       var resp = out.resp;
       var data = out.data;
       if (!data) { state.analyzeAlert = { key: 'err.badJson' }; state.result = null; return; }
@@ -1114,11 +1685,14 @@
         return;
       }
       state.result = data;
+      state.options = normalizeOptions(data.options);
       state.analyzeAlert = null;
     }).catch(function () {
+      if (mySeq !== analyzeSeq) return;
       state.analyzeAlert = { key: 'err.network' };
       state.result = null;
     }).then(function () {
+      if (mySeq !== analyzeSeq) return;
       els.analyzeBtn.textContent = t('btn.analyze');
       refreshNeedState();
       renderAnalyzeAlert();
@@ -1161,7 +1735,13 @@
       analyzeBtn: $('analyzeBtn'),
       analyzeAlert: $('analyzeAlert'),
       resultCard: $('resultCard'),
-      resultBody: $('resultBody')
+      resultBody: $('resultBody'),
+      optionsPanel: $('optionsPanel'),
+      optionsSummary: $('optionsSummary'),
+      optionsBody: $('optionsBody'),
+      methodPanel: $('methodPanel'),
+      methodText: $('methodText'),
+      copyMethodBtn: $('copyMethodBtn')
     };
     state.lang = loadLang();
 
@@ -1210,6 +1790,9 @@
     els.needBody.addEventListener('input', onNeedInput);
     els.needBody.addEventListener('change', onNeedChange);
     els.analyzeBtn.addEventListener('click', runAnalyze);
+    els.optionsBody.addEventListener('input', onOptionInput);
+    els.optionsBody.addEventListener('change', onOptionChange);
+    els.copyMethodBtn.addEventListener('click', onCopyMethod);
 
     render();
   }
@@ -1220,6 +1803,13 @@
     ROLE_UNITS: ROLE_UNITS,
     ROLE_DEFAULT_UNIT: ROLE_DEFAULT_UNIT,
     ROLE_ORDER: ROLE_ORDER,
+    DEFAULT_OPTIONS: DEFAULT_OPTIONS,
+    OPTION_DEFS: OPTION_DEFS,
+    normalizeOptions: normalizeOptions,
+    niceTicks: niceTicks,
+    fmtTick: fmtTick,
+    svgLineChart: svgLineChart,
+    buildCharts: buildCharts,
     computeMissing: computeMissing,
     buildAnalyzeRequest: buildAnalyzeRequest,
     normalizeColumns: normalizeColumns,

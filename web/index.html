@@ -105,8 +105,31 @@
 
   <section class="card" id="resultCard" aria-labelledby="resultTitle" hidden>
     <h2 id="resultTitle" data-i18n="result.title">4 · 计算结果</h2>
-    <p class="result-note" data-i18n="result.note">当前为最小结果展示；完整指标卡、GCD / CV 曲线、口径面板与方法学复制将在后续版本加入。</p>
     <div id="resultBody"></div>
+    <div id="optionsPanel" class="subsec options-panel" hidden>
+      <h3 data-i18n="options.title">口径面板</h3>
+      <p id="optionsSummary" class="options-summary"></p>
+      <div class="table-wrap">
+        <table class="map-table opt-table">
+          <thead>
+            <tr>
+              <th data-i18n="options.col.opt">口径</th>
+              <th data-i18n="options.col.value">取值</th>
+              <th data-i18n="options.col.state">状态</th>
+            </tr>
+          </thead>
+          <tbody id="optionsBody"></tbody>
+        </table>
+      </div>
+      <p class="field-note" data-i18n="options.note">默认值即规范口径；改动任一项会立即按新口径重新计算。</p>
+    </div>
+    <div id="methodPanel" class="subsec method-panel" hidden>
+      <div class="method-head">
+        <h3 data-i18n="method.title">方法学说明</h3>
+        <button id="copyMethodBtn" type="button" class="btn-ghost" data-i18n="method.copy">复制方法学说明</button>
+      </div>
+      <pre id="methodText" class="method-text"></pre>
+    </div>
   </section>
 </main>
 <script src="app.js"></script>

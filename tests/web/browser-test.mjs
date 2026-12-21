@@ -179,6 +179,7 @@ const res1 = await evaluate(`(() => ({
   meta: (document.querySelector('#resultBody .result-meta')||{}).textContent || '',
   metrics: Array.from(document.querySelectorAll('#resultBody .metric')).map(m => ({ label: m.querySelector('.m-label').textContent, value: m.querySelector('.m-value').textContent })),
   note: (document.querySelector('#resultCard .result-note')||{}).textContent || '',
+  charts: document.querySelectorAll('#resultBody #resultCharts svg').length,
   alert: document.getElementById('analyzeAlert').hidden
 }))()`);
 const cap = res1.metrics.find((m) => m.label.includes('比电容'));
@@ -187,7 +188,7 @@ check('result shown for gcd_missing', res1.metrics.length >= 6, res1.metrics.len
 check('C_e = 50 F/g (gcd_missing)', Math.abs(capVal - 50) < 0.5, cap && cap.value);
 check('result meta has filename', res1.meta.includes('gcd_missing.csv'), res1.meta);
 check('no analyze alert', res1.alert === true);
-check('D7 minimal result note present', res1.note.includes('最小结果展示'), res1.note);
+check('D8: GCD chart rendered, D7 note removed', res1.note === '' && res1.charts === 1, { note: res1.note, charts: res1.charts });
 
 // ---------- 5. column-pick flow: gcd_cols.csv ----------
 await dropContent('gcd_cols.csv', gcdCols());

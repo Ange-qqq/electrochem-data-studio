@@ -684,3 +684,201 @@ button.primary:disabled {
     display: none;
   }
 }
+
+/* ---------- charts (D8) ---------- */
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  margin: 14px 0 16px;
+}
+
+.chart {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  padding: 10px 10px 6px;
+  min-width: 0;
+}
+
+.chart-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart-empty .muted {
+  font-size: 13px;
+  margin: 6px 2px 4px;
+}
+
+/* ---------- options panel (D8) ---------- */
+.options-summary {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.options-summary.amber {
+  color: #9a5b00;
+}
+
+.opt-table td {
+  vertical-align: middle;
+}
+
+.opt-table td:first-child {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.opt-table select {
+  padding: 4px 6px;
+  font-size: 13px;
+  min-width: 190px;
+  width: auto;
+  max-width: 100%;
+}
+
+.opt-table input.opt-number {
+  width: 110px;
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 6px;
+  border: 1px solid #c8d2df;
+  border-radius: 8px;
+}
+
+.opt-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  border: 1px solid var(--warn-line);
+}
+
+.opt-default {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.opt-table tr.opt-invalid td {
+  background: #fff8f8;
+}
+
+.opt-table .opt-error {
+  display: block;
+  margin-top: 4px;
+  grid-column: auto;
+}
+
+/* ---------- method panel (D8) ---------- */
+.method-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.method-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+button.btn-ghost {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-dark);
+  background: #fff;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+button.btn-ghost:hover {
+  background: var(--accent-soft);
+}
+
+.method-text {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fbfcfd;
+  font: 13px/1.7 ui-monospace, Consolas, "Courier New", monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+  overflow-x: auto;
+}
+
+.result-banner {
+  margin-bottom: 12px;
+}
+
+/* ---------- per-cycle table (D8) ---------- */
+.cycles-box {
+  margin-top: 14px;
+}
+
+.cycles-box > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.cycles-wrap {
+  margin-top: 8px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.cycle-table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.cycle-table th,
+.cycle-table td {
+  padding: 5px 9px;
+  border-bottom: 1px solid #eef2f7;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cycle-table th {
+  position: sticky;
+  top: 0;
+  background: #f1f5f9;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.cycle-table th:first-child,
+.cycle-table td:first-child {
+  text-align: left;
+}
+
+.cycle-table tr.cycle-current td {
+  background: var(--accent-soft);
+  font-weight: 600;
+}

@@ -12,6 +12,6 @@
 | 口径 8 项：公式、非默认标注、方法学文本（中英） | 植入 5 个 bug（删 system/massBasis 非默认键、数值格式 %.2g、非默认节不输出、只选库伦时仍输出 η_E、CV 当 GCD 处理）→ 各抓 1–4 项失败；还原后 270/270 通过 | src/core/method.cpp, src/core/analyze.cpp, tests/test_main.cpp / 2026-12-19 |
 | API：/api/parse、/api/analyze 与错误码 | 植入 6 个 bug（system 电极映射反、deltaV 模式映射反、`..` 路径检查恒假、20 MB 上限关闭、base64 校验恒真、静态路径 canonical 检查关闭）→ 抓 6 项失败（另 2 个被其他检查吸收）；还原后 387/387 通过 | src/core/api.cpp, src/core/json.cpp, src/core/jsonread.cpp, src/server/server.cpp, include/eds/api.hpp, tests/test_main.cpp / 2026-12-19 |
 | 前端 D7：上传/拖拽、识别展示、缺项表单、列选择、结果基础卡、i18n | 植入 6 个 bug（去掉时间列必填、请求不带 units、扩展名报错丢参数、不标无效质量、不持久化语言、去掉 EIS 特判）→ 分别抓 2+异常/2/1/3/5/1 项失败；还原后 51/51 通过 | web/index.html, web/app.js, web/style.css / 2026-12-21 |
-| 前端 D8：结果页指标卡、GCD/CV 曲线（SVG）、口径面板、方法学复制 | 待植入 | — / D8 |
+| 前端 D8：结果页指标卡、GCD/CV 曲线（SVG）、口径面板、方法学复制 | 植入 5 个 bug（默认徽标判断反向、复制文本多一个空格、曲线 path 元素改名、cycleIndex 行恒显示、方法学文本恒中文）→ 抓 9 项失败；另单点植入 1 个 bug（去掉 finiteCount 保护，恒定电流 GCD 冒出幽灵 I–t 占位图）→ 抓 1 项；还原后 D8 35/35、D7 回归 51/51 通过 | web/index.html, web/app.js, web/style.css, tests/web/browser-test-d8.mjs, tests/web/browser-test.mjs / 2026-12-21 |
 | 导出：HTML 自包含、CSV、批量 zip | 待植入 | — / D9 |
 | 错误路径、示例数据、边界回归 | 待植入 | — / D10 |
