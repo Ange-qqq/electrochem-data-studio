@@ -58,6 +58,7 @@ constexpr const char* BadJson = "request.bad_json";     // 请求体不是合法
 constexpr const char* BadOption = "request.bad_option"; // 口径选项取值非法
 constexpr const char* MissingParam = "request.missing"; // 缺关键参数
 constexpr const char* BadColumn = "request.bad_column"; // 列映射非法（越界/缺列）
+constexpr const char* TooManyFiles = "request.too_many_files"; // 批量导出超过 50 个文件
 constexpr const char* TestType = "request.test_type";   // 测试类型未知或不支持
 constexpr const char* NotGcd = "request.not_gcd";       // 不是 GCD 数据
 constexpr const char* NotCv = "request.not_cv";         // 不是 CV 数据

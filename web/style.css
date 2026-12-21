@@ -882,3 +882,7 @@ button.btn-ghost:hover {
   background: var(--accent-soft);
   font-weight: 600;
 }
+
+/* D9: batch export file list */
+.batch-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.batch-list li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 10px; background: #f6f8fa; border: 1px solid #e5e7eb; border-radius: 6px; font-size: 13px; }

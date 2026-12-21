@@ -17,6 +17,8 @@
 #include "eds/version.hpp"
 #include "eds/api.hpp"
 #include "eds/jsonread.hpp"
+#include "eds/report.hpp"
+#include "eds/zip.hpp"
 
 namespace {
 
@@ -1441,6 +1443,149 @@ void testApiTranslate() {
   expect(dumped.find("\"code\"") != std::string::npos && dumped.find("\"en\"") != std::string::npos, "messagesJson has code and en");
 }
 
+void testD9Zip() {
+  expect(eds::crc32Of("123456789") == 0xCBF43926u, "crc32 check value");
+  expect(eds::crc32Of("") == 0u, "crc32 empty input");
+  std::vector<eds::ZipEntry> entries = {{"dir/REPORT.html", "<html>报告</html>"}, {"summary.csv", "a,b"}};
+  std::string zip, err;
+  expect(eds::makeZip(entries, zip, err), "makeZip ok: " + err);
+  expect(zip.rfind("PK\x03\x04", 0) == 0, "zip local header signature");
+  expect(zip.find("PK\x01\x02") != std::string::npos, "zip central directory present");
+  expect(zip.find("PK\x05\x06") != std::string::npos, "zip EOCD present");
+  expect(zip.find("dir/REPORT.html") != std::string::npos && zip.find("summary.csv") != std::string::npos,
+         "zip stores entry names");
+  expect(zip.find("<html>报告</html>") != std::string::npos, "zip stores entry data");
+  expect(zip.size() > 8 && (static_cast<unsigned char>(zip[7]) & 0x08) != 0, "zip UTF-8 name flag 0x0800");
+  const size_t eocd = zip.rfind("PK\x05\x06");
+  expect(eocd != std::string::npos && eocd + 12 <= zip.size() &&
+             static_cast<unsigned char>(zip[eocd + 10]) == 2 && zip[eocd + 11] == 0,
+         "zip EOCD total entry count = 2");
+}
+
+void testD9Report() {
+  const std::string body = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) +
+                           ",\"options\":{\"system\":\"two-electrode\",\"massBasis\":\"total-mass\"},\"sampleName\":\"<b>样品</b>\"}";
+  const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+  expect(r.ok, "D9 analyze for report ok: " + r.errorZh);
+  if (!r.ok) return;
+  const std::string html = eds::buildReportHtml(r.json, eds::Lang::Zh);
+  expect(!html.empty(), "report html non-empty");
+  expect(html.rfind("<!DOCTYPE html>", 0) == 0, "report html doctype");
+  expect(html.find("<svg") != std::string::npos, "report html has inline svg");
+  expect(html.find("http") == std::string::npos, "report html has no external link (self-contained)");
+  expect(html.find("<script") == std::string::npos && html.find("<link") == std::string::npos,
+         "report html has no script/link tags");
+  expect(html.find("电化学数据分析报告") != std::string::npos, "report html zh title");
+  expect(html.find("两电极（器件）") != std::string::npos, "report html shows non-default option value");
+  expect(html.find("非默认") != std::string::npos, "report html marks non-default status");
+  expect(html.find("&lt;b&gt;样品&lt;/b&gt;") != std::string::npos && html.find("<b>样品</b>") == std::string::npos,
+         "report html escapes sample name");
+  expect(html.find("50") != std::string::npos, "report html shows C value");
+  const std::string en = eds::buildReportHtml(r.json, eds::Lang::En);
+  expect(en.find("Electrochemical Data Analysis Report") != std::string::npos, "report html en title");
+  expect(en.find("two-electrode (device)") != std::string::npos, "report html en option label");
+  expect(eds::buildReportHtml("not json", eds::Lang::Zh).empty(), "report html invalid json → empty");
+}
+
+void testD9Csv() {
+  const std::string body = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + "}";
+  const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+  expect(r.ok, "D9 csv analyze ok");
+  if (!r.ok) return;
+  const std::string csv = eds::buildResultCsv(r.json, eds::Lang::Zh);
+  expect(csv.rfind("\xEF\xBB\xBF", 0) == 0, "result csv has UTF-8 BOM");
+  expect(csv.find("比电容 C_e (F/g)") != std::string::npos, "result csv gcd zh header");
+  expect(csv.find("半 C·ΔV² 偏差 (%)") != std::string::npos, "result csv gcd has last column");
+  expect(csv.find("gcd_2mg.csv") != std::string::npos, "result csv has file name");
+  size_t lines = 0;
+  for (char c : csv) if (c == '\n') ++lines;
+  expect(lines == 2, "result csv gcd = header + 1 data row (lines=" + std::to_string(lines) + ")");
+  const std::string en = eds::buildResultCsv(r.json, eds::Lang::En);
+  expect(en.find("C_e (F/g)") != std::string::npos && en.find("Cycle") != std::string::npos, "result csv en header");
+  expect(en.find("比电容") == std::string::npos, "result csv en header has no zh");
+
+  const std::string cbody = "{\"fileName\":\"cv_2mg.csv\",\"content\":" + jstr(cvIdealText("voltage,current")) + "}";
+  const auto rc = eds::handleAnalyze(cbody, eds::Lang::Zh);
+  expect(rc.ok, "D9 csv CV analyze ok: " + rc.errorZh);
+  if (rc.ok) {
+    const std::string ccsv = eds::buildResultCsv(rc.json, eds::Lang::Zh);
+    expect(ccsv.find("扫描速率 v (V/s)") != std::string::npos, "result csv CV header");
+    expect(ccsv.find("cv_2mg.csv") != std::string::npos, "result csv CV has file name");
+    expect(ccsv.find(",CV,5,5,1,0.1,0.002,") != std::string::npos, "result csv CV row has C = 5 F/g");
+  }
+}
+
+void testD9ReportApi() {
+  const std::string analyzeBody = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + "}";
+  const auto rh = eds::handleReport(analyzeBody, eds::Lang::Zh);
+  expect(rh.ok && rh.httpStatus == 200, "api report html ok");
+  expect(rh.contentType == "text/html; charset=utf-8", "api report html content type");
+  expect(rh.fileName == "REPORT.html", "api report html file name");
+  expect(rh.body.rfind("<!DOCTYPE html>", 0) == 0 && rh.body.find("<svg") != std::string::npos,
+         "api report html body is self-contained report");
+
+  const std::string csvBody = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + ",\"format\":\"csv\"}";
+  const auto rc = eds::handleReport(csvBody, eds::Lang::Zh);
+  expect(rc.ok && rc.contentType == "text/csv; charset=utf-8" && rc.fileName == "result.csv", "api report csv ok");
+  expect(rc.body.rfind("\xEF\xBB\xBF", 0) == 0, "api report csv has BOM");
+
+  const std::string enBody = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + ",\"lang\":\"en\"}";
+  const auto re = eds::handleReport(enBody, eds::Lang::Zh);
+  expect(re.ok && re.body.find("Electrochemical Data Analysis Report") != std::string::npos,
+         "api report lang override en");
+
+  const auto rb = eds::handleReport("{\"fileName\":\"x.csv\",\"format\":\"pdf\"}", eds::Lang::Zh);
+  expect(!rb.ok && rb.httpStatus == 400 && rb.json.find("request.bad_option") != std::string::npos &&
+             rb.json.find("html") != std::string::npos,
+         "api report bad format → 400 request.bad_option");
+  const auto rj = eds::handleReport("{oops", eds::Lang::Zh);
+  expect(!rj.ok && rj.httpStatus == 400, "api report bad json → 400");
+  const auto rf = eds::handleReport("{\"format\":\"html\"}", eds::Lang::Zh);
+  expect(!rf.ok && rf.httpStatus == 400, "api report analyze failure propagates as 400");
+}
+
+void testD9BatchApi() {
+  const std::string f1 = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) + "}";
+  const std::string f2 = "{\"fileName\":\"bad.csv\",\"content\":" + jstr(std::string("mass = 2 mg\ntime,voltage\n1,2\n")) + "}";
+  const auto r = eds::handleBatch("{\"files\":[" + f1 + "," + f2 + "]}", eds::Lang::Zh);
+  expect(r.ok && r.httpStatus == 200, "api batch ok: " + r.json);
+  expect(r.contentType == "application/zip" && r.fileName == "eds-batch.zip", "api batch is zip attachment");
+  expect(r.body.rfind("PK\x03\x04", 0) == 0, "api batch zip signature");
+  expect(r.body.find("01_gcd_2mg/REPORT.html") != std::string::npos &&
+             r.body.find("01_gcd_2mg/result.csv") != std::string::npos,
+         "api batch has per-file REPORT.html + result.csv");
+  expect(r.body.find("summary.csv") != std::string::npos, "api batch has summary.csv");
+  expect(r.body.find("ERROR") != std::string::npos, "api batch summary marks failed file as ERROR");
+  expect(r.body.find("02_bad/") == std::string::npos, "api batch failed file has no report directory");
+
+  const auto rm = eds::handleBatch("{}", eds::Lang::Zh);
+  expect(!rm.ok && rm.httpStatus == 400 && rm.json.find("files") != std::string::npos,
+         "api batch missing files → 400");
+  const auto re0 = eds::handleBatch("{\"files\":[]}", eds::Lang::Zh);
+  expect(!re0.ok && re0.httpStatus == 400 && re0.json.find("不能为空") != std::string::npos,
+         "api batch empty files → 400");
+
+  std::string many = "{\"files\":[";
+  for (int i = 0; i < 51; ++i) {
+    if (i) many += ",";
+    many += "{\"fileName\":\"f" + std::to_string(i) + ".csv\"}";
+  }
+  many += "]}";
+  const auto rt = eds::handleBatch(many, eds::Lang::En);
+  expect(!rt.ok && rt.httpStatus == 400 && rt.json.find("request.too_many_files") != std::string::npos &&
+             rt.json.find("At most 50") != std::string::npos,
+         "api batch > 50 files → 400 request.too_many_files (en)");
+
+  const auto rn = eds::handleBatch("{\"files\":[123]}", eds::Lang::Zh);
+  expect(rn.ok && rn.body.find("file01") != std::string::npos && rn.body.find("ERROR") != std::string::npos,
+         "api batch non-object entry becomes error row");
+  const auto rnen = eds::handleBatch("{\"files\":[123],\"lang\":\"en\"}", eds::Lang::En);
+  expect(rnen.ok && rnen.body.find("Each file entry must be a JSON object") != std::string::npos,
+         "api batch en error message");
+  const auto rj = eds::handleBatch("{oops", eds::Lang::Zh);
+  expect(!rj.ok && rj.httpStatus == 400, "api batch bad json → 400");
+}
+
 }  // namespace
 
 int main() {
@@ -1501,6 +1646,11 @@ int main() {
   testApiBase64AndUnits();
   testApiStatic();
   testApiTranslate();
+  testD9Zip();
+  testD9Report();
+  testD9Csv();
+  testD9ReportApi();
+  testD9BatchApi();
   std::printf("%s: %d checks, %d failure(s)\n", g_failures == 0 ? "OK" : "FAILED", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

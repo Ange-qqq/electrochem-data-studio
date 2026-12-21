@@ -199,6 +199,20 @@
       'method.copied': '已复制',
       'method.copyFail': '复制失败，请手动选择文本',
 
+      'export.title': '导出结果',
+      'export.html': '导出 HTML 报告',
+      'export.csv': '导出 CSV',
+      'export.done': '已下载 {name}',
+      'batch.title': '5 · 批量导出',
+      'batch.hint': '一次选择多个 GCD / CV 文件（最多 50 个），按自动识别与默认口径计算，打包为 ZIP：每个文件一份 REPORT.html 与 result.csv，另附 summary.csv。',
+      'batch.choose': '选择多个文件',
+      'batch.zip': '打包下载 ZIP',
+      'batch.zipDone': '已打包 {n} 个文件',
+      'batch.selected': '已选择 {n} 个文件',
+      'batch.tooMany': '单次批量最多 50 个文件，当前选择了 {n} 个',
+      'batch.invalid': '以下文件不符合要求（仅支持 .csv/.tsv/.txt/.dat，且不超过 20 MB）：{names}',
+      'batch.noFiles': '请先选择要打包的文件',
+
       'err.ext': '不支持的文件类型：{ext}（仅支持 .csv / .tsv / .txt / .dat）',
       'err.noExt': '（无扩展名）',
       'err.tooLarge': '文件超过 20 MB 上限（当前 {mb} MB）',
@@ -374,6 +388,20 @@
       'method.copied': 'Copied',
       'method.copyFail': 'Copy failed — select the text manually',
 
+      'export.title': 'Export results',
+      'export.html': 'Export HTML report',
+      'export.csv': 'Export CSV',
+      'export.done': 'Downloaded {name}',
+      'batch.title': '5 · Batch export',
+      'batch.hint': 'Select several GCD / CV files (up to 50). Each is analyzed with detected parameters and default options and packed into a ZIP with one REPORT.html and result.csv per file plus summary.csv.',
+      'batch.choose': 'Choose multiple files',
+      'batch.zip': 'Download ZIP',
+      'batch.zipDone': 'Packed {n} files',
+      'batch.selected': '{n} files selected',
+      'batch.tooMany': 'At most 50 files per batch; {n} selected',
+      'batch.invalid': 'These files are not accepted (only .csv/.tsv/.txt/.dat up to 20 MB): {names}',
+      'batch.noFiles': 'Choose files to pack first',
+
       'err.ext': 'Unsupported file type: {ext} (only .csv / .tsv / .txt / .dat)',
       'err.noExt': '(no extension)',
       'err.tooLarge': 'File exceeds the 20 MB limit ({mb} MB)',
@@ -426,7 +454,13 @@
     options: null,
     parsing: false,
     parseAlert: null,
-    analyzeAlert: null
+    analyzeAlert: null,
+    exportBusy: false,
+    exportMsg: null,
+    batchFiles: [],
+    batchBusy: false,
+    batchAlert: null,
+    batchStatus: null
   };
   var analyzeSeq = 0; // last-request-wins token for /api/analyze
 
@@ -797,6 +831,7 @@
       els.needCard.hidden = true;
     }
     renderResult();
+    renderBatch();
   }
 
   function roleLabel(role) {
@@ -1335,7 +1370,161 @@
       '<tbody>' + body + '</tbody></table></div>' + more + '</details>';
   }
 
+  // ------------------------------------------------------------------
+  // D9: export (HTML report / CSV / batch ZIP)
+  // ------------------------------------------------------------------
+  function triggerDownload(blob, filename) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function fileNameFromDisposition(resp, fallback) {
+    var cd = (resp.headers && resp.headers.get && resp.headers.get('Content-Disposition')) || '';
+    var m = /filename="?([^";]+)"?/.exec(cd);
+    return m ? m[1] : fallback;
+  }
+
+  function renderExportPanel() {
+    if (!els.exportPanel) return;
+    var has = !!state.result;
+    els.exportPanel.hidden = !has;
+    if (els.exportHtmlBtn) els.exportHtmlBtn.disabled = state.exportBusy || !has;
+    if (els.exportCsvBtn) els.exportCsvBtn.disabled = state.exportBusy || !has;
+    if (els.exportStatus) els.exportStatus.textContent = state.exportMsg ? alertText(state.exportMsg) : '';
+  }
+
+  function exportReport(format) {
+    if (!state.result || state.exportBusy) return;
+    var st = readState();
+    var res = computeMissing(st);
+    if (!res.ok) {
+      state.exportMsg = { key: 'err.missing' };
+      renderExportPanel();
+      return;
+    }
+    var req = buildAnalyzeRequest(st, res);
+    req.format = format;
+    req.lang = state.lang;
+    state.exportBusy = true;
+    state.exportMsg = null;
+    renderExportPanel();
+    fetch('/api/report?lang=' + encodeURIComponent(state.lang), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req)
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return readJson(resp).then(function (data) {
+          throw { exportError: (data && data.error) || { code: 'http.' + resp.status, zh: t('err.http', { status: resp.status }), en: t('err.http', { status: resp.status }) } };
+        });
+      }
+      var name = fileNameFromDisposition(resp, format === 'csv' ? 'result.csv' : 'REPORT.html');
+      return resp.blob().then(function (blob) {
+        triggerDownload(blob, name);
+        state.exportMsg = { key: 'export.done', params: { name: name } };
+      });
+    }).catch(function (e) {
+      state.exportMsg = { error: (e && e.exportError) || { code: 'http.0', zh: t('err.network'), en: t('err.network') } };
+    }).then(function () {
+      state.exportBusy = false;
+      renderExportPanel();
+    });
+  }
+
+  function batchFileAcceptable(file) {
+    var m = /\.([A-Za-z0-9]+)$/.exec(file.name || '');
+    var ext = m ? m[1].toLowerCase() : '';
+    if (ALLOWED_EXT.indexOf(ext) < 0) return false;
+    if (!(file.size > 0) || file.size > MAX_FILE_BYTES) return false;
+    return true;
+  }
+
+  function renderBatch() {
+    if (!els.batchCard) return;
+    if (els.batchChooseBtn) els.batchChooseBtn.disabled = state.batchBusy;
+    if (els.batchZipBtn) els.batchZipBtn.disabled = state.batchBusy || state.batchFiles.length === 0;
+    if (els.batchAlert) {
+      els.batchAlert.hidden = !state.batchAlert;
+      els.batchAlert.textContent = state.batchAlert ? alertText(state.batchAlert) : '';
+    }
+    if (els.batchStatus) els.batchStatus.textContent = state.batchStatus ? alertText(state.batchStatus) : '';
+    if (els.batchList) {
+      els.batchList.hidden = state.batchFiles.length === 0;
+      els.batchList.innerHTML = state.batchFiles.map(function (f) {
+        return '<li>' + esc(f.name) + ' <span class="file-size">' + esc(formatSize(f.size || 0)) + '</span></li>';
+      }).join('');
+    }
+  }
+
+  function onBatchChoose(files) {
+    if (state.batchBusy) return;
+    var list = [];
+    for (var i = 0; i < files.length; i++) list.push(files[i]);
+    if (!list.length) return;
+    if (list.length > 50) {
+      state.batchAlert = { key: 'batch.tooMany', params: { n: list.length } };
+      state.batchStatus = null;
+      renderBatch();
+      return;
+    }
+    var good = [];
+    var bad = [];
+    for (var j = 0; j < list.length; j++) {
+      if (batchFileAcceptable(list[j])) good.push(list[j]); else bad.push(list[j].name);
+    }
+    state.batchFiles = good;
+    state.batchStatus = good.length ? { key: 'batch.selected', params: { n: good.length } } : null;
+    state.batchAlert = bad.length ? { key: 'batch.invalid', params: { names: bad.join(', ') } } : null;
+    renderBatch();
+  }
+
+  function runBatchZip() {
+    if (state.batchBusy) return;
+    if (!state.batchFiles.length) {
+      state.batchAlert = { key: 'batch.noFiles' };
+      renderBatch();
+      return;
+    }
+    state.batchBusy = true;
+    state.batchAlert = null;
+    state.batchStatus = null;
+    renderBatch();
+    Promise.all(state.batchFiles.map(function (f) {
+      return readFileBase64(f).then(function (b64) { return { fileName: f.name, contentBase64: b64 }; });
+    })).then(function (entries) {
+      return fetch('/api/batch?lang=' + encodeURIComponent(state.lang), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: entries, lang: state.lang })
+      }).then(function (resp) {
+        if (!resp.ok) {
+          return readJson(resp).then(function (data) {
+            throw { exportError: (data && data.error) || { code: 'http.' + resp.status, zh: t('err.http', { status: resp.status }), en: t('err.http', { status: resp.status }) } };
+          });
+        }
+        var name = fileNameFromDisposition(resp, 'eds-batch.zip');
+        return resp.blob().then(function (blob) {
+          triggerDownload(blob, name);
+          state.batchStatus = { key: 'batch.zipDone', params: { n: entries.length } };
+        });
+      });
+    }).catch(function (e) {
+      if (e && e.isFileRead) state.batchAlert = { key: 'err.read' };
+      else state.batchAlert = { error: (e && e.exportError) || { code: 'http.0', zh: t('err.network'), en: t('err.network') } };
+    }).then(function () {
+      state.batchBusy = false;
+      renderBatch();
+    });
+  }
+
   function renderResult() {
+    renderExportPanel();
     if (!state.result && !state.options) {
       els.resultCard.hidden = true;
       els.resultBody.innerHTML = '';
@@ -1741,7 +1930,18 @@
       optionsBody: $('optionsBody'),
       methodPanel: $('methodPanel'),
       methodText: $('methodText'),
-      copyMethodBtn: $('copyMethodBtn')
+      copyMethodBtn: $('copyMethodBtn'),
+      exportPanel: $('exportPanel'),
+      exportHtmlBtn: $('exportHtmlBtn'),
+      exportCsvBtn: $('exportCsvBtn'),
+      exportStatus: $('exportStatus'),
+      batchCard: $('batchCard'),
+      batchInput: $('batchInput'),
+      batchChooseBtn: $('batchChooseBtn'),
+      batchZipBtn: $('batchZipBtn'),
+      batchList: $('batchList'),
+      batchStatus: $('batchStatus'),
+      batchAlert: $('batchAlert')
     };
     state.lang = loadLang();
 
@@ -1793,6 +1993,15 @@
     els.optionsBody.addEventListener('input', onOptionInput);
     els.optionsBody.addEventListener('change', onOptionChange);
     els.copyMethodBtn.addEventListener('click', onCopyMethod);
+    els.exportHtmlBtn.addEventListener('click', function () { exportReport('html'); });
+    els.exportCsvBtn.addEventListener('click', function () { exportReport('csv'); });
+    els.batchChooseBtn.addEventListener('click', function () { if (!state.batchBusy) els.batchInput.click(); });
+    els.batchInput.addEventListener('change', function () {
+      var list = els.batchInput.files ? Array.prototype.slice.call(els.batchInput.files) : [];
+      els.batchInput.value = '';
+      if (list.length) onBatchChoose(list);
+    });
+    els.batchZipBtn.addEventListener('click', runBatchZip);
 
     render();
   }

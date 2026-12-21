@@ -33,6 +33,24 @@ ApiResult handleParse(const std::string& body, Lang lang);
 //   currentDensityAperG?, scanRateMvS?, sampleName?, note?, options?} → 计算结果 + 方法学文本
 ApiResult handleAnalyze(const std::string& body, Lang lang);
 
+// 批量导出单次最多文件数
+constexpr size_t kMaxBatchFiles = 50;
+
+// 文件下载型 API 的结果（/api/report、/api/batch）
+struct ApiFile {
+  bool ok = false;
+  int httpStatus = 200;
+  std::string contentType;
+  std::string fileName;
+  std::string body;
+  std::string json;  // !ok 时的 JSON 错误响应
+};
+
+// POST /api/report：同 /api/analyze 请求体 + format("html"|"csv") + 可选 lang("zh"|"en")
+ApiFile handleReport(const std::string& body, Lang lang);
+// POST /api/batch：{files:[每个文件的 analyze 请求体], lang?} → zip（每文件 REPORT.html + result.csv + summary.csv）
+ApiFile handleBatch(const std::string& body, Lang lang);
+
 struct StaticResult {
   int status = 200;
   bool ok = true;

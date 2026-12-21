@@ -130,6 +130,27 @@
       </div>
       <pre id="methodText" class="method-text"></pre>
     </div>
+    <div id="exportPanel" class="subsec export-panel" hidden>
+      <h3 data-i18n="export.title">导出结果</h3>
+      <div class="actions">
+        <button id="exportHtmlBtn" type="button" class="btn-ghost" data-i18n="export.html">导出 HTML 报告</button>
+        <button id="exportCsvBtn" type="button" class="btn-ghost" data-i18n="export.csv">导出 CSV</button>
+        <span id="exportStatus" class="field-note" role="status"></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="batchCard" aria-labelledby="batchTitle">
+    <h2 id="batchTitle" data-i18n="batch.title">5 · 批量导出</h2>
+    <p class="field-note" data-i18n="batch.hint">一次选择多个 GCD / CV 文件（最多 50 个），按自动识别与默认口径计算，打包为 ZIP：每个文件一份 REPORT.html 与 result.csv，另附 summary.csv。</p>
+    <input id="batchInput" type="file" accept=".csv,.tsv,.txt,.dat" multiple hidden>
+    <div class="actions">
+      <button id="batchChooseBtn" type="button" class="btn-ghost" data-i18n="batch.choose">选择多个文件</button>
+      <button id="batchZipBtn" type="button" class="primary" data-i18n="batch.zip" disabled>打包下载 ZIP</button>
+      <span id="batchStatus" class="field-note" role="status"></span>
+    </div>
+    <ul id="batchList" class="batch-list" hidden></ul>
+    <div id="batchAlert" class="alert alert-error" role="alert" hidden style="margin-top:12px"></div>
   </section>
 </main>
 <script src="app.js"></script>

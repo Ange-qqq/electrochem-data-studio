@@ -15,8 +15,10 @@
 #include "eds/detect.hpp"
 #include "eds/jsonread.hpp"
 #include "eds/parser.hpp"
+#include "eds/report.hpp"
 #include "eds/text.hpp"
 #include "eds/units.hpp"
+#include "eds/zip.hpp"
 
 namespace eds {
 namespace {
@@ -1274,6 +1276,202 @@ StaticResult handleStatic(const std::string& method, const std::string& urlPath,
   r.contentType = contentTypeOf(path);
   r.content = std::move(data);
   return r;
+}
+
+// ---------------------------------------------------------------------------
+// 导出：/api/report、/api/batch（D9）
+// ---------------------------------------------------------------------------
+namespace {
+
+Json jsonValueToJson(const JsonValue& v) {
+  switch (v.kind) {
+    case JsonValue::Kind::Null: return Json::null();
+    case JsonValue::Kind::Bool: return Json::boolean(v.boolVal);
+    case JsonValue::Kind::Number: return Json::number(v.numVal);
+    case JsonValue::Kind::String: return Json::str(v.strVal);
+    case JsonValue::Kind::Array: {
+      Json a = Json::array();
+      for (const auto& x : v.arr) a.push(jsonValueToJson(x));
+      return a;
+    }
+    case JsonValue::Kind::Object: {
+      Json o = Json::object();
+      for (const auto& kv : v.obj) o.set(kv.first, jsonValueToJson(kv.second));
+      return o;
+    }
+  }
+  return Json::null();
+}
+
+ApiFile fileError(const ApiResult& r) {
+  ApiFile f;
+  f.ok = false;
+  f.httpStatus = r.ok ? 400 : r.httpStatus;
+  f.contentType = "application/json; charset=utf-8";
+  f.json = r.json;
+  return f;
+}
+
+std::string errTextFor(const ApiResult& r, Lang lang) {
+  if (lang == Lang::En && !r.errorEn.empty()) return r.errorEn;
+  if (lang == Lang::Zh && !r.errorZh.empty()) return r.errorZh;
+  if (!r.message.empty()) return r.message;
+  return r.errorZh.empty() ? r.errorEn : r.errorZh;
+}
+
+// 批量 zip 里的子目录名：去掉目录部分和扩展名，替换文件系统特殊字符，按 UTF-8 边界截断
+std::string sanitizeBatchBase(const std::string& fileName) {
+  std::string base = fileName;
+  const size_t slash = base.find_last_of("/\\");
+  if (slash != std::string::npos) base = base.substr(slash + 1);
+  const size_t dot = base.find_last_of('.');
+  if (dot != std::string::npos && dot > 0) base = base.substr(0, dot);
+  std::string out;
+  for (unsigned char c : base) {
+    if (c < 0x20 || c == 0x7f) continue;
+    if (c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' || c == '/' || c == '\\') {
+      out.push_back('_');
+    } else if (c == ' ' || c == '\t') {
+      out.push_back('_');
+    } else {
+      out.push_back(static_cast<char>(c));
+    }
+  }
+  while (!out.empty() && (out.front() == '.' || out.front() == ' ' || out.front() == '_')) out.erase(out.begin());
+  while (!out.empty() && (out.back() == '.' || out.back() == ' ' || out.back() == '_')) out.pop_back();
+  if (out.empty()) out = "file";
+  if (out.size() > 48) {
+    size_t n = 48;
+    while (n > 0 && (static_cast<unsigned char>(out[n]) & 0xC0) == 0x80) --n;
+    out = out.substr(0, n);
+  }
+  return out;
+}
+
+}  // namespace
+
+ApiFile handleReport(const std::string& body, Lang lang) {
+  JsonValue root;
+  std::string perr;
+  if (!parseJson(body, root, perr) || !root.isObject()) {
+    return fileError(makeError(400, errc::BadJson, "请求体不是合法的 JSON 对象", "The request body is not a valid JSON object", lang));
+  }
+  Lang rlang = lang;
+  {
+    std::string lv;
+    if (root.getString("lang", lv)) {
+      if (lv == "en") rlang = Lang::En;
+      else if (lv == "zh") rlang = Lang::Zh;
+    }
+  }
+  std::string format = "html";
+  if (const JsonValue* fv = root.find("format")) {
+    if (!fv->isString() || (fv->strVal != "html" && fv->strVal != "csv")) {
+      return fileError(makeError(400, errc::BadOption, "format 只能是 html 或 csv", "format must be html or csv", rlang));
+    }
+    format = fv->strVal;
+  }
+  ApiResult a = handleAnalyze(body, rlang);
+  if (!a.ok) return fileError(a);
+  ApiFile f;
+  f.ok = true;
+  f.httpStatus = 200;
+  if (format == "html") {
+    f.contentType = "text/html; charset=utf-8";
+    f.fileName = "REPORT.html";
+    f.body = buildReportHtml(a.json, rlang);
+  } else {
+    f.contentType = "text/csv; charset=utf-8";
+    f.fileName = "result.csv";
+    f.body = buildResultCsv(a.json, rlang);
+  }
+  if (f.body.empty()) {
+    return fileError(makeError(500, errc::Internal, "生成导出文件失败", "Failed to generate the export file", rlang));
+  }
+  return f;
+}
+
+ApiFile handleBatch(const std::string& body, Lang lang) {
+  JsonValue root;
+  std::string perr;
+  if (!parseJson(body, root, perr) || !root.isObject()) {
+    return fileError(makeError(400, errc::BadJson, "请求体不是合法的 JSON 对象", "The request body is not a valid JSON object", lang));
+  }
+  Lang blang = lang;
+  {
+    std::string lv;
+    if (root.getString("lang", lv)) {
+      if (lv == "en") blang = Lang::En;
+      else if (lv == "zh") blang = Lang::Zh;
+    }
+  }
+  const JsonValue* files = root.find("files");
+  if (!files || !files->isArray()) {
+    return fileError(makeError(400, errc::MissingParam, "缺少 files 数组", "files array is missing", blang));
+  }
+  if (files->arr.empty()) {
+    return fileError(makeError(400, errc::MissingParam, "files 不能为空", "files must not be empty", blang));
+  }
+  if (files->arr.size() > kMaxBatchFiles) {
+    return fileError(makeError(400, errc::TooManyFiles, "单次批量最多 50 个文件", "At most 50 files per batch", blang));
+  }
+
+  std::vector<ZipEntry> entries;
+  std::vector<BatchSummaryRow> rows;
+  rows.reserve(files->arr.size());
+  for (size_t i = 0; i < files->arr.size(); ++i) {
+    const JsonValue& entry = files->arr[i];
+    std::string fn;
+    if (!(entry.isObject() && entry.getString("fileName", fn) && !fn.empty())) {
+      char fb[32];
+      std::snprintf(fb, sizeof(fb), "file%02u", static_cast<unsigned>(i + 1));
+      fn = fb;
+    }
+    BatchSummaryRow row;
+    row.fileName = fn;
+    if (!entry.isObject()) {
+      row.errorMessage = blang == Lang::En ? "Each file entry must be a JSON object"
+                                          : "文件条目必须是 JSON 对象";
+      rows.push_back(row);
+      continue;
+    }
+    const ApiResult a = handleAnalyze(jsonValueToJson(entry).dump(), blang);
+    if (!a.ok) {
+      row.errorMessage = errTextFor(a, blang);
+      rows.push_back(row);
+      continue;
+    }
+    row.analysisJson = a.json;
+    char prefix[16];
+    std::snprintf(prefix, sizeof(prefix), "%02u_", static_cast<unsigned>(i + 1));
+    const std::string dir = prefix + sanitizeBatchBase(fn);
+    ZipEntry html;
+    html.name = dir + "/REPORT.html";
+    html.data = buildReportHtml(a.json, blang);
+    ZipEntry csv;
+    csv.name = dir + "/result.csv";
+    csv.data = buildResultCsv(a.json, blang);
+    entries.push_back(std::move(html));
+    entries.push_back(std::move(csv));
+    rows.push_back(row);
+  }
+
+  ZipEntry summary;
+  summary.name = "summary.csv";
+  summary.data = buildSummaryCsv(rows, blang);
+  entries.push_back(std::move(summary));
+
+  ApiFile f;
+  std::string zip, zerr;
+  if (!makeZip(entries, zip, zerr)) {
+    return fileError(makeError(500, errc::Internal, "打包 zip 失败：" + zerr, "Failed to build zip: " + zerr, blang));
+  }
+  f.ok = true;
+  f.httpStatus = 200;
+  f.contentType = "application/zip";
+  f.fileName = "eds-batch.zip";
+  f.body = std::move(zip);
+  return f;
 }
 
 }  // namespace eds

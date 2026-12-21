@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.20)
 project(electrochem_data_studio VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -22,6 +22,8 @@ add_library(eds_core STATIC
   src/core/method.cpp
   src/core/json.cpp
   src/core/jsonread.cpp
+  src/core/report.cpp
+  src/core/zip.cpp
   src/core/api.cpp
 )
 target_include_directories(eds_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

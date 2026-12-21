@@ -1,4 +1,4 @@
-﻿// 本地 HTTP 服务：把 eds_core 的 /api/parse、/api/analyze 和静态前端文件暴露到 127.0.0.1。
+// 本地 HTTP 服务：把 eds_core 的 /api/parse、/api/analyze 和静态前端文件暴露到 127.0.0.1。
 // Windows 用 Winsock2；其他平台只给出提示（第一版面向 Windows 演示环境）。
 #include <atomic>
 #include <cctype>
@@ -192,12 +192,13 @@ eds::Lang langOf(const std::string& query) {
 }
 
 void sendResponse(socket_t s, int status, const std::string& contentType, const std::string& body,
-                  bool headOnly) {
+                  bool headOnly, const std::string& extraHeaders = "") {
   std::string out;
   out += "HTTP/1.1 " + std::to_string(status) + " " + reasonOf(status) + "\r\n";
   out += "Content-Type: " + contentType + "\r\n";
   out += "Content-Length: " + std::to_string(body.size()) + "\r\n";
   out += "Cache-Control: no-store\r\n";
+  if (!extraHeaders.empty()) out += extraHeaders;
   out += "Connection: close\r\n";
   out += "\r\n";
   if (!headOnly) out += body;
@@ -233,19 +234,31 @@ void handleConnection(socket_t s, const std::string& webRoot) {
   eds::Lang lang = langOf(req.query);
   const bool isApiParse = (req.method == "POST" && req.path == "/api/parse");
   const bool isApiAnalyze = (req.method == "POST" && req.path == "/api/analyze");
-  if (isApiParse || isApiAnalyze) {
+  const bool isApiReport = (req.method == "POST" && req.path == "/api/report");
+  const bool isApiBatch = (req.method == "POST" && req.path == "/api/batch");
+  const bool isApiPath = (req.path == "/api/parse" || req.path == "/api/analyze" ||
+                          req.path == "/api/report" || req.path == "/api/batch");
+  if (isApiParse || isApiAnalyze || isApiReport || isApiBatch) {
     if ((req.headers["content-type"]).rfind("application/json", 0) != 0 &&
         !req.headers["content-type"].empty()) {
       eds::ApiResult r = eds::makeError(400, eds::errc::BadJson,
                                         "Content-Type 必须是 application/json",
                                         "Content-Type must be application/json", lang);
       sendResponse(s, 400, "application/json; charset=utf-8", errorBody(r), false);
-    } else {
+    } else if (isApiParse || isApiAnalyze) {
       eds::ApiResult r = isApiParse ? eds::handleParse(req.body, lang) : eds::handleAnalyze(req.body, lang);
       const int status = r.ok ? 200 : r.httpStatus;
       sendResponse(s, status, "application/json; charset=utf-8", r.json, false);
+    } else {
+      eds::ApiFile f = isApiReport ? eds::handleReport(req.body, lang) : eds::handleBatch(req.body, lang);
+      if (f.ok) {
+        sendResponse(s, 200, f.contentType, f.body, false,
+                     "Content-Disposition: attachment; filename=\"" + f.fileName + "\"\r\n");
+      } else {
+        sendResponse(s, f.httpStatus, "application/json; charset=utf-8", f.json, false);
+      }
     }
-  } else if ((req.path == "/api/parse" || req.path == "/api/analyze") && req.method != "POST") {
+  } else if (isApiPath && req.method != "POST") {
     eds::ApiResult r = eds::makeError(405, eds::errc::Method, "只支持 POST", "Only POST is supported", lang);
     sendResponse(s, 405, "application/json; charset=utf-8", errorBody(r), req.method == "HEAD");
   } else {
