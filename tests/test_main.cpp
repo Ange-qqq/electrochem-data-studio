@@ -984,6 +984,21 @@ void testApiParse() {
   // 中文文件名 + 大小写扩展名
   const auto rcn = eds::handleParse("{\"fileName\":\"样品/GCD-2mg.CSV\",\"content\":" + jstr(gcdIdealText()) + "}", eds::Lang::Zh);
   expect(rcn.ok, "parse accepts Chinese path + uppercase ext");
+
+  // 未识别角色的列：解析响应里 role 必须是 "unknown"（不得越界读角色表）
+  {
+    const std::string c = "mass = 2.0 mg\ntag,time(s),voltage(V),current(A)\nfoo,0,0,0.001\nfoo,1,1,0.001\n";
+    const auto ru = eds::handleParse("{\"fileName\":\"u.csv\",\"content\":" + jstr(c) + "}", eds::Lang::Zh);
+    expect(ru.ok, "parse with unknown-role column ok");
+    if (ru.ok) {
+      eds::JsonValue rv;
+      expect(parseResp(ru, rv), "parse unknown-role response is JSON");
+      const eds::JsonValue* cs = rv.find("columns");
+      const eds::JsonValue* c0 = (cs && cs->isArray() && !cs->arr.empty()) ? &cs->arr[0] : nullptr;
+      const std::string role = c0 ? cellStr(*c0, "role") : std::string("<missing>");
+      expect(c0 != nullptr && role == "unknown", "unknown-role column serialized as \"unknown\" (got \"" + role + "\")");
+    }
+  }
 }
 
 void testApiParseErrors() {

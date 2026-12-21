@@ -504,7 +504,12 @@ bool readColMap(const JsonValue& root, std::vector<int>& cols, int& httpStatus, 
 // ---------------------------------------------------------------------------
 // 业务实现
 // ---------------------------------------------------------------------------
-const char* kRoleName[] = {"time", "voltage", "current", "currentDensity", "charge", "cycle", "frequency"};
+const char* kRoleName[] = {"time", "voltage", "current", "currentDensity", "charge", "cycle", "frequency", "unknown"};
+
+const char* roleNameOf(ColumnRole r) {
+  const int i = static_cast<int>(r);
+  return (i >= 0 && i < 8) ? kRoleName[i] : "unknown";
+}
 
 bool roleFromName(const std::string& s, ColumnRole& r) {
   if (s == "time") { r = ColumnRole::Time; return true; }
@@ -855,7 +860,7 @@ ApiResult handleParse(const std::string& body, Lang lang) {
     co.set("index", Json::integer(c.index));
     co.set("name", Json::str(c.name));
     co.set("unit", Json::str(g.unit));
-    co.set("role", Json::str(kRoleName[static_cast<int>(g.role)]));
+    co.set("role", Json::str(roleNameOf(g.role)));
     co.set("roleFromName", Json::boolean(g.roleFromName));
     co.set("unitFromDefault", Json::boolean(g.unitFromDefault));
     cols.push(co);
