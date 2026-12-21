@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="app.title">电化学数据工作台</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">⚡</span>
+      <div>
+        <h1 data-i18n="app.title">电化学数据工作台</h1>
+        <p class="sub" data-i18n="app.subtitle">上传 GCD / CV 数据，自动识别参数并计算比电容、能量与效率</p>
+      </div>
+    </div>
+    <button id="langBtn" class="lang-btn" type="button" aria-label="切换到英文">EN</button>
+  </div>
+</header>
+<main class="wrap">
+  <section class="card" id="uploadCard" aria-labelledby="uploadTitle">
+    <h2 id="uploadTitle" data-i18n="upload.title">1 · 上传数据文件</h2>
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-describedby="dropHint">
+      <svg class="dz-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 16V4"></path>
+        <path d="M7 9l5-5 5 5"></path>
+        <path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"></path>
+      </svg>
+      <p class="dz-main" data-i18n="upload.drop">点击选择文件，或将文件拖到此处</p>
+      <p class="dz-hint" id="dropHint" data-i18n="upload.hint">支持 .csv / .tsv / .txt / .dat，单文件不超过 20 MB</p>
+      <span id="dzBusy" class="dz-busy" hidden data-i18n="upload.parsing">正在解析…</span>
+    </div>
+    <input id="fileInput" type="file" accept=".csv,.tsv,.txt,.dat" hidden>
+    <div id="fileChip" class="file-chip" hidden>
+      <span aria-hidden="true">📄</span>
+      <span id="fileName" class="file-name"></span>
+      <span id="fileSize" class="file-size"></span>
+      <button id="rechooseBtn" type="button" class="link-btn" data-i18n="upload.rechoose">更换文件</button>
+    </div>
+  </section>
+
+  <div id="alert" class="alert alert-error" role="alert" hidden></div>
+
+  <section class="card" id="detectCard" aria-labelledby="detectTitle" hidden>
+    <h2 id="detectTitle" data-i18n="detect.title">2 · 识别结果</h2>
+    <div id="fileMeta" class="meta-row"></div>
+    <div class="form-grid">
+      <label class="field">
+        <span class="field-label" data-i18n="detect.testType">测试类型</span>
+        <select id="typeSelect"></select>
+        <span id="typeNote" class="field-note" hidden></span>
+      </label>
+      <label class="field">
+        <span class="field-label" data-i18n="detect.sample">样品名</span>
+        <input id="sampleInput" type="text" autocomplete="off">
+        <span id="sampleNote" class="field-note" hidden></span>
+      </label>
+    </div>
+    <div id="typeWarn" class="alert alert-warn" hidden style="margin-top:12px"></div>
+    <div class="subsec">
+      <h3 data-i18n="detect.found">已从文件识别</h3>
+      <ul id="foundList" class="found-list"></ul>
+    </div>
+    <div class="subsec" id="hintsBlock" hidden>
+      <h3 data-i18n="detect.hints">识别依据</h3>
+      <ul id="hintsList" class="note-list"></ul>
+    </div>
+    <div class="subsec" id="warnBlock" hidden>
+      <h3 data-i18n="detect.warnings">提示与警告</h3>
+      <ul id="warnList" class="warn-list"></ul>
+    </div>
+    <div class="subsec">
+      <h3 data-i18n="detect.map">列映射</h3>
+      <div class="table-wrap">
+        <table class="map-table">
+          <thead>
+            <tr>
+              <th data-i18n="detect.col.index">列</th>
+              <th data-i18n="detect.col.name">列名</th>
+              <th data-i18n="detect.col.role">角色</th>
+              <th data-i18n="detect.col.unit">单位</th>
+              <th data-i18n="detect.col.source">来源</th>
+            </tr>
+          </thead>
+          <tbody id="mapBody"></tbody>
+        </table>
+      </div>
+    </div>
+    <details id="previewBox" class="preview" hidden>
+      <summary id="previewSummary"></summary>
+      <div class="table-wrap preview-wrap"><table id="previewTable"></table></div>
+    </details>
+  </section>
+
+  <section class="card" id="needCard" aria-labelledby="needTitle" hidden>
+    <h2 id="needTitle" data-i18n="need.title">3 · 需要你填</h2>
+    <div id="needBody"></div>
+    <div class="actions">
+      <button id="analyzeBtn" class="primary" type="button" data-i18n="btn.analyze" disabled>开始计算</button>
+    </div>
+    <div id="analyzeAlert" class="alert alert-error" role="alert" hidden style="margin-top:12px"></div>
+  </section>
+
+  <section class="card" id="resultCard" aria-labelledby="resultTitle" hidden>
+    <h2 id="resultTitle" data-i18n="result.title">4 · 计算结果</h2>
+    <p class="result-note" data-i18n="result.note">当前为最小结果展示；完整指标卡、GCD / CV 曲线、口径面板与方法学复制将在后续版本加入。</p>
+    <div id="resultBody"></div>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
