@@ -14,7 +14,7 @@
 
 ### 方式一：发布包（无需编译）
 
-1. 拿到发布包 `electrochem-data-studio-0.1.0-win64.zip`（由 `scripts/package.ps1` 生成到 `out/`，或从 Gitee 的「发行版 / 附件」下载）。
+1. 拿到发布包 `electrochem-data-studio-0.1.0-win64.zip`（由 `scripts/package.ps1` 生成到 `out/`，或从 Gitee / GitHub 的「发行版（Release）」下载）。
 2. 解压，双击 `start.bat`，浏览器会自动打开 <http://127.0.0.1:8765/>。
 3. 上传 `examples\gcd_demo.csv`，点「开始计算」。
 
