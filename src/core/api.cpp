@@ -1013,12 +1013,15 @@ ApiResult handleAnalyze(const std::string& body, Lang lang) {
       std::vector<double> j;
       if (!convertColumn(d.columns[static_cast<size_t>(jIdx)], unitOf(ColumnRole::CurrentDensity), "A/g", j, httpStatus, ec, zh, en))
         return makeError(httpStatus, ec.c_str(), zh, en, lang);
-      const double massKg = opt.massMg * 1e-6;  // mg → kg
-      if (!(massKg > 0)) {
+      const double massG = opt.massMg * 1e-3;  // mg → g
+      if (!(massG > 0)) {
         return makeError(400, errc::AnalyzeFailed, "质量必须大于 0", "Mass must be greater than 0", lang);
       }
       s.i.resize(j.size());
-      for (size_t k = 0; k < j.size(); ++k) s.i[k] = j[k] * massKg;  // A/g × kg = A
+      for (size_t k = 0; k < j.size(); ++k) s.i[k] = j[k] * massG;  // A/g × g = A
+    } else if (curDensity > 0 && opt.massMg > 0 && !(opt.currentMa > 0)) {
+      // 只有电流密度（参数行或恒定密度列，无电流列）时换算成恒定电流：A/g × mg = mA
+      opt.currentMa = curDensity * opt.massMg;
     }
     if (qIdx >= 0) {
       if (!convertColumn(d.columns[static_cast<size_t>(qIdx)], unitOf(ColumnRole::Charge), "C", s.q, httpStatus, ec, zh, en))

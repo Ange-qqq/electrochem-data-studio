@@ -311,6 +311,22 @@ await waitFor(`!document.getElementById('detectCard').hidden && document.getElem
 const t10 = await evaluate(`({ chip: !document.getElementById('fileChip').hidden, name: document.getElementById('fileName').textContent, type: document.getElementById('typeSelect').value, fields: Array.from(document.querySelectorAll('#needBody .need-row[data-field]')).map(r => r.getAttribute('data-field')) })`);
 check('file input: file chip + detection + missing form', t10.chip && t10.name === 'gcd_missing.csv' && t10.type === 'gcd' && JSON.stringify(t10.fields) === JSON.stringify(['mass', 'current']), t10);
 
+// ---------- 11. current density param (no current column) satisfies current need ----------
+{
+  const L = ['current density = 0.5 A/g', 'time,voltage'];
+  for (let k = 0; k <= 100; k++) L.push(k + ',' + (k / 100).toFixed(3));
+  for (let k = 1; k <= 100; k++) L.push((100 + k) + ',' + (1 - k / 100).toFixed(3));
+  await dropContent('gcd_cd_param.csv', L.join('\n'));
+  await waitFor(`!document.getElementById('detectCard').hidden && document.getElementById('dzBusy').hidden && document.getElementById('alert').hidden`);
+  const t11 = await evaluate(`Array.from(document.querySelectorAll('#needBody .need-row[data-field]')).map(r => r.getAttribute('data-field'))`);
+  check('current density param: only mass field asked', JSON.stringify(t11) === JSON.stringify(['mass']), t11);
+  await setNeed('mass', '2');
+  await evaluate(`document.getElementById('analyzeBtn').click()`);
+  await waitFor(`!document.getElementById('resultCard').hidden && document.querySelectorAll('#resultBody .metric').length > 0`);
+  const c11 = await evaluate(`(() => { const ms = Array.from(document.querySelectorAll('#resultBody .metric')); const m = ms.find(x => (x.querySelector('.m-label')||{}).textContent && (x.querySelector('.m-label').textContent.includes('比电容') || x.querySelector('.m-label').textContent.includes('capacitance'))); return m ? parseFloat(m.querySelector('.m-value').textContent) : NaN; })()`);
+  check('current density param: C = 50 F/g after mass fill', Math.abs(c11 - 50) < 0.5, c11);
+}
+
 // ---------- console health ----------
 check('no uncaught page exceptions', exceptions.length === 0, exceptions.slice(0, 3));
 check('no console errors', consoleErrors.length === 0, consoleErrors.slice(0, 3));

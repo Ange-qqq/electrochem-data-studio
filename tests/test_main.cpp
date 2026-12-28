@@ -1136,6 +1136,49 @@ void testApiAnalyzeGcd() {
   expect(opt && cellStr(*opt, "system") == "three-electrode", "options echo default system");
 }
 
+void testApiAnalyzeCurrentDensity() {
+  // 电流密度列（A/g）换算成电流：m=2 mg, I=0.5 A/g → 1 mA → C=50 F/g
+  {
+    std::string c = "mass = 2.0 mg\ntime,voltage,current density\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(k) + "," + std::to_string(k / 100.0) + ",0.5\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(100 + k) + "," + std::to_string(1.0 - k / 100.0) + ",-0.5\n";
+    const std::string body = "{\"fileName\":\"gcd_cd.csv\",\"content\":" + jstr(c) + "}";
+    const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+    expect(r.ok, "api analyze current-density column ok: " + r.errorZh);
+    if (r.ok) {
+      eds::JsonValue root;
+      expect(parseResp(r, root), "current-density response is JSON");
+      const eds::JsonValue* res = root.find("result");
+      const eds::JsonValue* main = res ? res->find("main") : nullptr;
+      double cap = 0, e = 0;
+      if (main) {
+        main->getNumber("capacitance", cap);
+        main->getNumber("energy", e);
+      }
+      expect(near(cap, 50.0, 1e-6), "api GCD C from A/g column = 50 F/g (got " + std::to_string(cap) + ")");
+      expect(near(e, 0.05 / 3600.0 / 2e-6, 1e-5), "api GCD E from A/g column = 6.944 Wh/kg (got " + std::to_string(e) + ")");
+    }
+  }
+  // 参数行电流密度（无电流列）：current density = 0.5 A/g, m=2 mg → 1 mA
+  {
+    std::string c = "mass = 2.0 mg\ncurrent density = 0.5 A/g\ntime,voltage\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(k) + "," + std::to_string(k / 100.0) + "\n";
+    for (int k = 0; k <= 100; ++k) c += std::to_string(100 + k) + "," + std::to_string(1.0 - k / 100.0) + "\n";
+    const std::string body = "{\"fileName\":\"gcd_cd_param.csv\",\"content\":" + jstr(c) + "}";
+    const auto r = eds::handleAnalyze(body, eds::Lang::Zh);
+    expect(r.ok, "api analyze current-density param ok: " + r.errorZh);
+    if (r.ok) {
+      eds::JsonValue root;
+      expect(parseResp(r, root), "current-density param response is JSON");
+      const eds::JsonValue* res = root.find("result");
+      const eds::JsonValue* main = res ? res->find("main") : nullptr;
+      double cap = 0;
+      if (main) main->getNumber("capacitance", cap);
+      expect(near(cap, 50.0, 1e-6), "api GCD C from param A/g = 50 F/g (got " + std::to_string(cap) + ")");
+    }
+  }
+}
+
 void testApiAnalyzeGcdTwoElectrode() {
   const std::string body = "{\"fileName\":\"gcd_2mg.csv\",\"content\":" + jstr(gcdIdealText()) +
                            ",\"options\":{\"deltaV\":\"no-ir-drop\",\"system\":\"two-electrode\"}}";
@@ -1640,6 +1683,7 @@ int main() {
   testApiParse();
   testApiParseErrors();
   testApiAnalyzeGcd();
+  testApiAnalyzeCurrentDensity();
   testApiAnalyzeGcdTwoElectrode();
   testApiAnalyzeCv();
   testApiAnalyzeErrors();

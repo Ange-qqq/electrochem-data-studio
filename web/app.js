@@ -601,6 +601,7 @@
     if (type === 'gcd') {
       var cur = readField(st.fields && st.fields.current, 'current');
       var currentOk = !!((det.currentMa && det.currentMa.found) ||
+        (det.currentDensityAperG && det.currentDensityAperG.found) ||
         roles.current !== undefined || roles.currentDensity !== undefined || cur.value > 0);
       res.current = !currentOk;
       res.invalid.current = cur.invalid;
