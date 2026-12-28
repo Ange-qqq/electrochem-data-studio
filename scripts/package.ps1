@@ -31,6 +31,8 @@ foreach ($f in @("scope.md", "references.md", "demo-script.md")) {
   $src = Join-Path $root "docs\$f"
   if (Test-Path $src) { Copy-Item $src (Join-Path $stage "docs") }
 }
+$shots = Join-Path $root "docs\screenshots"
+if (Test-Path $shots) { Copy-Item -Recurse $shots (Join-Path $stage "docs\screenshots") }
 
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
